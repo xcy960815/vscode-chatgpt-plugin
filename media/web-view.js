@@ -2,19 +2,22 @@ window.onload = function () {
   const vscode = acquireVsCodeApi();
   let chatgpt = {};
 
-  marked.setOptions({
-    renderer: new marked.Renderer(),
-    highlight: function (code, _lang) {
-      return hljs.highlightAuto(code).value;
-    },
-    langPrefix: 'hljs language-',
-    pedantic: false,
-    gfm: true,
-    breaks: true,
-    sanitize: false,
-    smartypants: false,
-    xhtml: false,
-  });
+  // marked 5+ 移除了内置的 highlight 选项，代码高亮改由 marked-highlight 插件完成
+  marked.use(
+    markedHighlight({
+      langPrefix: 'hljs language-',
+      highlight(code, lang) {
+        // 标注了已知语言时按该语言高亮，否则自动识别
+        return lang && hljs.getLanguage(lang)
+          ? hljs.highlight(code, { language: lang }).value
+          : hljs.highlightAuto(code).value;
+      },
+    }),
+  );
+  marked.setOptions({ gfm: true, breaks: true, pedantic: false });
+
+  // 模型输出不可信：所有 Markdown 渲染结果必须先经过 DOMPurify 过滤，再写入 innerHTML
+  const renderMarkdown = (markdown) => DOMPurify.sanitize(marked.parse(markdown || ''));
 
   // DOM 元素引用
   const dom = {
@@ -189,7 +192,7 @@ window.onload = function () {
         ? messageOption.value
         : messageOption.value + '\n\n```\n\n';
 
-    const markedResponse = marked.parse(updatedValue);
+    const markedResponse = renderMarkdown(updatedValue);
 
     if (existingMessageElement) {
       existingMessageElement.innerHTML = markedResponse;
@@ -236,7 +239,7 @@ window.onload = function () {
         ${getTemplate('tpl-error-icon')}
         Error
       </div>
-      <div class="msg-content">${marked.parse(messageOption.value)}</div>
+      <div class="msg-content">${renderMarkdown(messageOption.value)}</div>
     `;
 
     dom.answerList.appendChild(msgContainer);
@@ -315,14 +318,15 @@ window.onload = function () {
       dom.historyList.innerHTML = `<div class="history-empty">${dom.historyList.dataset.emptyText || 'No history'}</div>`;
     } else {
       dom.historyList.innerHTML = history.map(item => {
-        const date = new Date(item.createdAt);
+        // 显示最近活动时间，与列表排序一致；旧数据退回到创建时间
+        const date = new Date(item.updatedAt || item.createdAt);
         const timeStr = `${date.getMonth() + 1}/${date.getDate()} ${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`;
         const activeClass = item.id === currentHistoryId ? ' active' : '';
         return `
-          <div class="history-item${activeClass}" data-conversation-id="${item.id}">
+          <div class="history-item${activeClass}" data-conversation-id="${escapeHtml(item.id)}">
             <span class="history-item-title">${escapeHtml(item.title)}</span>
             <span class="history-item-time">${timeStr}</span>
-            <button data-action="delete-history" data-id="${item.id}" class="history-item-delete" title="Delete">
+            <button data-action="delete-history" data-id="${escapeHtml(item.id)}" class="history-item-delete" title="Delete">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
           </div>
@@ -357,7 +361,7 @@ window.onload = function () {
       } else if (msg.role === 'assistant') {
         const msgContainer = document.createElement('div');
         msgContainer.className = 'msg-container msg-ai answer-element';
-        const markedResponse = marked.parse(msg.content);
+        const markedResponse = renderMarkdown(msg.content);
         msgContainer.innerHTML = `
           <div class="msg-header">
             ${getTemplate('tpl-ai-icon')}
@@ -595,4 +599,7 @@ window.onload = function () {
   dom.questionInput.addEventListener('input', () => {
     updateTokenBar();
   });
+
+  // 通知扩展端：消息监听已注册。扩展端在此之前发送的消息会排队，收到后按顺序补发
+  postMessageToVscode({ type: 'webview-ready' });
 };

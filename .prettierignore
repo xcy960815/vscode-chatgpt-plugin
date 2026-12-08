@@ -1,4 +1,7 @@
 out
+out-unit
+out-test
+media/dist
 dist
 node_modules
 .vscode-test

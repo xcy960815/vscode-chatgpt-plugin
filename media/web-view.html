@@ -3,11 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- CSP 由扩展端在渲染时注入（__CSP__ 占位符），仅允许扩展自身资源和带 nonce 的脚本 -->
+    <meta http-equiv="Content-Security-Policy" content="__CSP__" />
     <link href="./web-view.css" rel="stylesheet" />
-    <link href="./highlight.min.css" rel="stylesheet" />
-    <script src="./highlight.min.js"></script>
-    <script src="./marked.min.js"></script>
-    <script src="./turndown.js"></script>
+    <link href="./code-theme.css" rel="stylesheet" />
+    <!-- 第三方库（highlight.js / marked / DOMPurify / turndown）由 npm 安装、esbuild 打包，见 src/webview/vendor.js -->
+    <script src="./dist/vendor.js"></script>
   </head>
 
   <body>

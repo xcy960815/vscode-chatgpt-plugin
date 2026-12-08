@@ -10,7 +10,7 @@
     "url": "https://github.com/xcy960815/vscode-chatgpt-plugin"
   },
   "engines": {
-    "vscode": "^1.73.0"
+    "vscode": "^1.90.0"
   },
   "categories": [
     "Testing",
@@ -33,6 +33,28 @@
   "main": "./out/extension.js",
   "contributes": {
     "menus": {
+      "editor/title": [
+        {
+          "command": "vscode-chatgpt.acceptDiff",
+          "group": "navigation@1",
+          "when": "resourceScheme =~ /^chatgpt-diff-/"
+        },
+        {
+          "command": "vscode-chatgpt.rejectDiff",
+          "group": "navigation@2",
+          "when": "resourceScheme =~ /^chatgpt-diff-/"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vscode-chatgpt.acceptDiff",
+          "when": "resourceScheme =~ /^chatgpt-diff-/"
+        },
+        {
+          "command": "vscode-chatgpt.rejectDiff",
+          "when": "resourceScheme =~ /^chatgpt-diff-/"
+        }
+      ],
       "editor/context": [
         {
           "command": "vscode-chatgpt.addTests",
@@ -152,6 +174,16 @@
         "command": "vscode-chatgpt.askSelection",
         "title": "%vscode-chatgpt.askSelection.title%",
         "enablement": "editorHasSelection"
+      },
+      {
+        "command": "vscode-chatgpt.acceptDiff",
+        "title": "%vscode-chatgpt.acceptDiff.title%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "vscode-chatgpt.rejectDiff",
+        "title": "%vscode-chatgpt.rejectDiff.title%",
+        "icon": "$(discard)"
       }
     ],
     "viewsContainers": {
@@ -197,7 +229,6 @@
             "o3",
             "o3-mini",
             "o1",
-            "o1-mini",
             "gpt-4-turbo",
             "gpt-4",
             "gpt-3.5-turbo"
@@ -231,12 +262,22 @@
         "chatgpt.gpt.maxTokens": {
           "type": "number",
           "default": 4096,
+          "minimum": 1,
           "markdownDescription": "%chatgpt.gpt.maxTokens.markdownDescription%",
+          "order": 7
+        },
+        "chatgpt.gpt.reasoningMaxTokens": {
+          "type": "number",
+          "default": 16384,
+          "minimum": 1,
+          "markdownDescription": "%chatgpt.gpt.reasoningMaxTokens.markdownDescription%",
           "order": 7
         },
         "chatgpt.gpt.temperature": {
           "type": "number",
           "default": 0.2,
+          "minimum": 0,
+          "maximum": 2,
           "markdownDescription": "%chatgpt.gpt.temperature.markdownDescription%",
           "order": 8
         },
@@ -363,15 +404,19 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "rimraf out && npm run esbuild-base -- --minify",
+    "vscode:prepublish": "node -e \"for (const d of ['out','media/dist']) require('fs').rmSync(d,{recursive:true,force:true})\" && npm run esbuild-webview -- --minify && npm run esbuild-base -- --minify",
     "esbuild-base": "esbuild ./src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node",
-    "build": "npm run -S esbuild-base -- --sourcemap",
-    "watch": "npm run -S esbuild-base -- --sourcemap --watch",
+    "esbuild-webview": "esbuild ./src/webview/vendor.js --bundle --outfile=media/dist/vendor.js --format=iife --platform=browser",
+    "build": "npm run -S esbuild-webview -- --sourcemap && npm run -S esbuild-base -- --sourcemap",
+    "watch": "npm run -S esbuild-webview -- --sourcemap && npm run -S esbuild-base -- --sourcemap --watch",
     "lint": "eslint src --ext ts",
     "lint:fix": "eslint src --ext ts --fix",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
-    "test": "eslint src --ext ts && tsc --noEmit",
+    "test": "eslint src --ext ts && tsc --noEmit && npm run test:unit",
+    "test:unit": "node -e \"require('fs').rmSync('out-unit',{recursive:true,force:true})\" && tsc -p tsconfig.unit.json && mocha --ui tdd \"out-unit/test/unit/**/*.test.js\"",
+    "compile-tests": "node -e \"require('fs').rmSync('out-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
+    "test:integration": "npm run build && npm run compile-tests && node ./out-test/test/runTest.js",
     "prepare": "husky"
   },
   "devDependencies": {
@@ -386,18 +431,22 @@
     "@typescript-eslint/eslint-plugin": "^5.45.0",
     "@typescript-eslint/parser": "^5.45.0",
     "@vscode/test-electron": "^2.2.0",
+    "dompurify": "^3.5.1",
     "esbuild": "^0.15.18",
     "eslint": "^8.28.0",
     "glob": "^8.0.3",
+    "highlight.js": "^11.12.0",
     "husky": "^9.1.7",
     "lint-staged": "^15.5.2",
+    "marked": "^18.4.1",
+    "marked-highlight": "^2.2.4",
     "mocha": "^10.1.0",
     "prettier": "^2.8.7",
     "ts-loader": "^9.4.1",
+    "turndown": "^7.2.5",
     "typescript": "^4.9.3"
   },
   "dependencies": {
-    "delay": "^5.0.0",
     "openai": "^6.42.0",
     "uuid": "^9.0.0"
   },
