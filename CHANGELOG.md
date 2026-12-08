@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **One-click Apply** — the "Apply" diff now has **Accept** (✓) and **Discard** buttons in the editor title bar (also available in the Command Palette). Accepting writes only the changed region back to the file (cursor, breakpoints and folding elsewhere are kept), leaves the file unsaved so it can be undone with Ctrl/Cmd+Z, and selects the changed code. If the file was modified after the diff was opened, the write is refused.
+
 - **Code operations (roadmap 3.2)**
   - "Apply" button on AI code blocks to intelligently merge AI code into the active editor using a native Diff view (`TextDocumentContentProvider`).
   - "Ask ChatGPT" right-click context menu command to quickly attach the selected code as context and focus the chat input.
@@ -59,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - `withContent` config — no longer used after the OpenAI SDK migration; removed from package.json, config.ts, and extension.ts.
 - Conflicting `.prettierrc.js` (kept `.prettierrc` as single source of truth).
 - Boilerplate `vsc-extension-quickstart.md`.
+- `delay` dependency (replaced by the webview-ready handshake).
 
 ### Fixed
 
@@ -68,6 +71,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - `clearSession()` did not send `clear-conversation` to the webview, leaving stale messages on screen.
 - Token bar showed "~1 tokens" on empty input due to history characters; label now only appears when the user has typed content.
 - o-series reasoning models no longer receive `temperature` parameter (API would reject it); `reasoning_effort` is sent instead.
+- Changing model / temperature / maxTokens / reasoningEffort mid-conversation no longer resets the context and overwrites the saved conversation history.
+- Updating the API key, `apiBaseUrl` or `organization` now takes effect on the next request without reloading the window.
+- o-series reasoning models now send `max_completion_tokens` instead of `max_tokens` (which the API rejects).
+- `temperature: 0` was silently replaced by `0.2`; it is now respected.
+- "Apply" diff: the end anchor is searched after the start anchor and matched by relative indentation, so common closing lines like `}` no longer pick the wrong range. CRLF line endings are preserved.
+- "Apply" diff now re-indents AI code to the target position (full-file mode: the start anchor line; selection mode: the first selected line). Relative indentation is preserved, 2/4-space indent units are converted to the editor's `tabSize`, and tabs/spaces follow the editor's `insertSpaces`. Selections that start inside leading whitespace are expanded to the line start so both diff sides carry full indentation.
+- "Apply" diff contents are now tied to the diff tab: the old implementation disposed the virtual document provider when the diff became invisible and force-disposed it after 5 minutes. Diff documents also use the real file extension instead of the language ID, so both sides get syntax highlighting.
+- Messages sent before the webview finished loading are now queued and delivered in order after the webview reports `webview-ready`. Previously only the last pending message was kept, and the first open relied on a fixed 250 ms delay.
+- The model name in the panel footer always showed "ChatGPT" because the extension never sent `set-chatgpt-config`; it is now sent when the panel loads and whenever `model` / `customModel` changes.
+- Integration tests could not run: esbuild only bundles `src/extension.ts`, so `out/test/suite/index.js` referenced by the "Extension Tests" launch config was never produced. Tests are now compiled with `tsconfig.test.json` into `out-test/` (excluded from the VSIX), the launch config builds both before running, and `npm run test:integration` runs them headlessly. The placeholder test was replaced with activation, command-registration and `DiffApplyManager` accept / reject / conflict tests.
+- `vscode:prepublish` called `rimraf`, which was not a declared dependency (it was only installed transitively). It now uses Node's built-in `fs.rmSync`.
+- "Stop generating" no longer shows an extra `Request was aborted` error bubble; the partial answer is kept in context and saved to history.
+- "Insert code" now escapes `}` and `\` (not just `$`), so code containing snippet syntax is inserted verbatim.
+
+### Security
+
+- Webview now enforces a Content Security Policy (nonce-based scripts, no inline handlers, no remote connections), and all Markdown rendered from model output is sanitized with DOMPurify to prevent XSS.
+- API key is now stored in VS Code SecretStorage instead of plain-text `globalState`; existing keys are migrated on startup and are no longer written back to `settings.json`.
+
+### Changed
+
+- WebView third-party libraries (highlight.js, marked, DOMPurify, turndown) are now npm dependencies bundled by esbuild into `media/dist/vendor.js` (entry: `src/webview/vendor.js`), replacing the hand-copied files in `media/`. This makes them visible to `npm audit` / Dependabot. Upgrades: marked 4.2.12 → 18 (code highlighting moved to `marked-highlight`; headings no longer get auto-generated `id`s), highlight.js 11.7 → 11.12 (only the ~37 "common" languages are bundled; others render as plain text), turndown 7.1.1 → 7.2. Code blocks with a known language tag are now highlighted as that language instead of auto-detected. The project's own code color theme was renamed from `media/highlight.min.css` to `media/code-theme.css`.
+- Minimum VS Code version raised from `1.73.0` to `1.90.0` (Node.js 20, required by `openai` v6).
+- `chatgpt.gpt.temperature` is validated to `0–2`, `chatgpt.gpt.maxTokens` to `>= 1`.
+- Conversation history is now ordered and trimmed by **last activity** instead of creation time: continuing **or opening** an old conversation moves it to the top, and when the 20-conversation limit is exceeded the least recently used one is removed. Conversations get a new `updatedAt` field; data saved by older versions falls back to `createdAt`. The history list shows the last activity time.
+- New `chatgpt.gpt.reasoningMaxTokens` (default `16384`) for o-series models, sent as `max_completion_tokens`. Hidden reasoning tokens count toward this limit, so the 4096 `maxTokens` default was often exhausted before any answer was produced.
+- `o1-mini` removed from the model dropdown. If it (or `o1-preview`) is still configured, system messages are sent as user messages and `reasoning_effort` is omitted, since these models support neither.
+- When a reasoning model exhausts its token limit without producing an answer, a clear error is shown instead of an empty bubble.
+- Internal refactor (no behavior change): `customPrompt1` / `customPrompt2` / `adhoc` / built-in context-menu commands share one selection + prompt helper; pure logic moved out of `ChatgptViewProvider` into `code-merge.ts`, `prompt-builder.ts` and `pending-message-queue.ts`.
+- Added mocha unit tests for `code-indent`, `text-replace`, `code-merge`, `prompt-builder`, `pending-message-queue` and `ConversationStore` (`npm run test:unit`, no VS Code instance needed). `npm test` now also runs them.
 
 ---
 

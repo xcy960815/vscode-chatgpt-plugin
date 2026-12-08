@@ -40,14 +40,14 @@
 | 类别     | 模型                                         |
 | -------- | -------------------------------------------- |
 | GPT-4o   | `gpt-4o`、`gpt-4o-mini`、`gpt-4o-2024-11-20` |
-| 推理模型 | `o4-mini`、`o3`、`o3-mini`、`o1`、`o1-mini`  |
+| 推理模型 | `o4-mini`、`o3`、`o3-mini`、`o1`             |
 | 旧版模型 | `gpt-4-turbo`、`gpt-4`、`gpt-3.5-turbo`      |
 
 也可以通过 `chatgpt.gpt.customModel` 设置项输入任意自定义模型名称。
 
 ## 前提条件
 
-- **VS Code** `>= 1.73.0`
+- **VS Code** `>= 1.90.0`（内置 Node.js 20，`openai` SDK 需要）
 - **OpenAI API 密钥** — [点击获取](https://platform.openai.com/account/api-keys)
 - 网络可访问 `https://api.openai.com`（或自定义 API 地址）
 
@@ -63,11 +63,12 @@
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `chatgpt.gpt.apiKey` | — | OpenAI API 密钥（安全存储在全局状态中） |
+| `chatgpt.gpt.apiKey` | — | OpenAI API 密钥，此处为明文存储。建议使用面板中的 **登录** / **更新 Key**，会保存到 VS Code SecretStorage |
 | `chatgpt.gpt.model` | `gpt-4o-mini` | 使用的语言模型 |
 | `chatgpt.gpt.customModel` | — | 覆盖为任意自定义模型名称 |
 | `chatgpt.gpt.reasoningEffort` | `medium` | o 系列推理模型的推理力度：`low` / `medium` / `high` |
 | `chatgpt.gpt.maxTokens` | `4096` | 响应的最大 Token 数 |
+| `chatgpt.gpt.reasoningMaxTokens` | `16384` | o 系列推理模型的最大生成 Token 数（包含隐藏的推理 Token） |
 | `chatgpt.gpt.temperature` | `0.2` | 采样温度（o 系列推理模型会忽略此设置） |
 | `chatgpt.gpt.apiBaseUrl` | `https://api.openai.com` | 自定义 API 地址 |
 | `chatgpt.gpt.organization` | — | OpenAI 组织 ID |
@@ -103,7 +104,7 @@
 
 ### API 密钥配置
 
-首次启动时，点击聊天面板中的 **登录** 按钮。如果未检测到 API 密钥，系统会弹窗提示输入。密钥默认存储在 VS Code 的全局状态中，不会写入 `settings.json`。
+首次启动时，点击聊天面板中的 **登录** 按钮。如果未检测到 API 密钥，系统会弹窗提示输入。密钥保存在 VS Code 的 SecretStorage（系统钥匙串）中，不会写入 `settings.json`；旧版本存放在全局状态中的明文密钥会在启动时自动迁移。
 
 <p align="center">
   <img src="./imgs/setting.jpg" alt="设置" width="500" />
@@ -126,15 +127,17 @@ npm install
 
 ### 脚本命令
 
-| 命令                   | 说明                                  |
-| ---------------------- | ------------------------------------- |
-| `npm run build`        | 使用 esbuild 构建扩展（含 sourcemap） |
-| `npm run watch`        | 监听模式构建，用于开发                |
-| `npm run lint`         | 对源文件运行 ESLint 检查              |
-| `npm run lint:fix`     | 自动修复 ESLint 问题                  |
-| `npm run format`       | 使用 Prettier 格式化代码              |
-| `npm run format:check` | 仅检查格式，不修改文件                |
-| `npm run test`         | 运行 ESLint + TypeScript 类型检查     |
+| 命令                       | 说明                                                      |
+| -------------------------- | --------------------------------------------------------- |
+| `npm run build`            | 使用 esbuild 构建扩展和 WebView 依赖（含 sourcemap）      |
+| `npm run watch`            | 监听模式构建，用于开发                                    |
+| `npm run lint`             | 对源文件运行 ESLint 检查                                  |
+| `npm run lint:fix`         | 自动修复 ESLint 问题                                      |
+| `npm run format`           | 使用 Prettier 格式化代码                                  |
+| `npm run format:check`     | 仅检查格式，不修改文件                                    |
+| `npm run test`             | 运行 ESLint、TypeScript 类型检查和单元测试                |
+| `npm run test:unit`        | 只运行单元测试（无需启动 VS Code）                        |
+| `npm run test:integration` | 打包扩展并在 VS Code 中运行集成测试（首次会下载 VS Code） |
 
 ### Git Hooks
 
@@ -147,13 +150,22 @@ npm install
 
 ```
 src/
-├── extension.ts              # 入口文件 — 激活、配置监听
-├── chatgpt-view-provider.ts  # WebView 面板逻辑
-├── commands.ts               # 命令注册
-├── config.ts                 # 统一配置管理
-├── i18n.ts                   # 国际化工具
-├── openai-service.ts         # OpenAI SDK 封装
-└── test/                     # 测试套件
+├── extension.ts               # 入口文件 — 激活、配置监听
+├── chatgpt-view-provider.ts   # WebView 面板：消息收发、请求流程、历史记录
+├── commands.ts                # 命令注册
+├── config.ts                  # 统一配置管理（API Key 存于 SecretStorage）
+├── i18n.ts                    # 国际化工具
+├── openai-service.ts          # OpenAI SDK 封装
+├── conversation-store.ts      # 对话历史持久化
+├── diff-apply.ts              # Apply 的 Diff 视图与一键写回
+├── code-merge.ts              # 把 AI 代码合并进文件（纯逻辑）
+├── code-indent.ts             # 缩进对齐（纯逻辑）
+├── text-replace.ts            # 计算最小替换区域（纯逻辑）
+├── prompt-builder.ts          # Prompt 拼接（纯逻辑）
+├── pending-message-queue.ts   # WebView 就绪前的消息队列（纯逻辑）
+└── test/
+    ├── unit/                  # 纯逻辑单元测试（mocha，无需启动 VS Code）
+    └── suite/                 # VS Code 集成测试
 ```
 
 ## 开发路线图

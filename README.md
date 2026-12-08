@@ -40,14 +40,14 @@
 | Category  | Models                                       |
 | --------- | -------------------------------------------- |
 | GPT-4o    | `gpt-4o`, `gpt-4o-mini`, `gpt-4o-2024-11-20` |
-| Reasoning | `o4-mini`, `o3`, `o3-mini`, `o1`, `o1-mini`  |
+| Reasoning | `o4-mini`, `o3`, `o3-mini`, `o1`             |
 | Legacy    | `gpt-4-turbo`, `gpt-4`, `gpt-3.5-turbo`      |
 
 You can also enter any custom model name via the `chatgpt.gpt.customModel` setting.
 
 ## Prerequisites
 
-- **VS Code** `>= 1.73.0`
+- **VS Code** `>= 1.90.0` (bundles Node.js 20, required by the `openai` SDK)
 - An **OpenAI API key** — [get one here](https://platform.openai.com/account/api-keys)
 - Network access to `https://api.openai.com` (or a custom API base URL)
 
@@ -63,11 +63,12 @@ Open Settings and search for `chatgpt` to find all options:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `chatgpt.gpt.apiKey` | — | OpenAI API key (stored securely in global state) |
+| `chatgpt.gpt.apiKey` | — | OpenAI API key in plain text. Prefer the in-panel **Login** / **Update Key**, which stores it in VS Code SecretStorage |
 | `chatgpt.gpt.model` | `gpt-4o-mini` | Model to use for completions |
 | `chatgpt.gpt.customModel` | — | Override with any custom model name |
 | `chatgpt.gpt.reasoningEffort` | `medium` | Reasoning effort for o-series models: `low` / `medium` / `high` |
 | `chatgpt.gpt.maxTokens` | `4096` | Max tokens in the response |
+| `chatgpt.gpt.reasoningMaxTokens` | `16384` | Max completion tokens for o-series models (includes hidden reasoning tokens) |
 | `chatgpt.gpt.temperature` | `0.2` | Sampling temperature (ignored for o-series models) |
 | `chatgpt.gpt.apiBaseUrl` | `https://api.openai.com` | Custom API base URL |
 | `chatgpt.gpt.organization` | — | OpenAI Organization ID |
@@ -103,7 +104,7 @@ Select code in the editor, right-click, and choose an action from the context me
 
 ### API Key Setup
 
-On first launch, click the **Login** button in the chat panel. If no API key is detected, a dialog will prompt you to enter one. The key is stored in VS Code's global state by default — it never touches your `settings.json`.
+On first launch, click the **Login** button in the chat panel. If no API key is detected, a dialog will prompt you to enter one. The key is stored in VS Code's SecretStorage (your OS keychain) and never written to `settings.json`. Keys saved by older versions in global state are migrated automatically on startup.
 
 <p align="center">
   <img src="./imgs/setting.jpg" alt="Settings" width="500" />
@@ -126,15 +127,17 @@ npm install
 
 ### Scripts
 
-| Command                | Description                                        |
-| ---------------------- | -------------------------------------------------- |
-| `npm run build`        | Build the extension with esbuild (with sourcemaps) |
-| `npm run watch`        | Build in watch mode for development                |
-| `npm run lint`         | Run ESLint on source files                         |
-| `npm run lint:fix`     | Auto-fix ESLint issues                             |
-| `npm run format`       | Format source code with Prettier                   |
-| `npm run format:check` | Check formatting without modifying files           |
-| `npm run test`         | Run ESLint + TypeScript type checking              |
+| Command | Description |
+| --- | --- |
+| `npm run build` | Build the extension and WebView dependencies with esbuild (with sourcemaps) |
+| `npm run watch` | Build in watch mode for development |
+| `npm run lint` | Run ESLint on source files |
+| `npm run lint:fix` | Auto-fix ESLint issues |
+| `npm run format` | Format source code with Prettier |
+| `npm run format:check` | Check formatting without modifying files |
+| `npm run test` | Run ESLint, TypeScript type check and unit tests |
+| `npm run test:unit` | Run unit tests only (no VS Code instance needed) |
+| `npm run test:integration` | Build the extension and run integration tests inside VS Code (downloads VS Code on first run) |
 
 ### Git Hooks
 
@@ -147,13 +150,22 @@ This project uses [Husky](https://typicode.github.io/husky/) with [lint-staged](
 
 ```
 src/
-├── extension.ts              # Entry point — activation, config listeners
-├── chatgpt-view-provider.ts  # WebView panel logic
-├── commands.ts               # Command registration
-├── config.ts                 # Centralized config manager
-├── i18n.ts                   # Internationalization utilities
-├── openai-service.ts         # OpenAI SDK wrapper
-└── test/                     # Test suite
+├── extension.ts               # Entry point — activation, config listeners
+├── chatgpt-view-provider.ts   # WebView panel: messaging, request flow, history
+├── commands.ts                # Command registration
+├── config.ts                  # Centralized config (API key in SecretStorage)
+├── i18n.ts                    # Internationalization helper
+├── openai-service.ts          # OpenAI SDK wrapper
+├── conversation-store.ts      # Conversation history persistence
+├── diff-apply.ts              # "Apply" diff view and one-click write-back
+├── code-merge.ts              # Merge AI code into the file (pure logic)
+├── code-indent.ts             # Indentation alignment (pure logic)
+├── text-replace.ts            # Minimal replacement range (pure logic)
+├── prompt-builder.ts          # Prompt assembly (pure logic)
+├── pending-message-queue.ts   # Message queue until the WebView is ready (pure logic)
+└── test/
+    ├── unit/                  # Pure-logic unit tests (mocha, no VS Code instance)
+    └── suite/                 # VS Code integration tests
 ```
 
 ## Roadmap
