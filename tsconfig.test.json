@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./out-test",
+    "types": ["node", "mocha", "vscode"]
+  },
+  "include": ["./src/test/runTest.ts", "./src/test/suite/**/*.ts"]
+}

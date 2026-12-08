@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./out-unit",
+    "sourceMap": false,
+    "types": ["node", "mocha", "vscode"]
+  },
+  "include": ["./src/test/unit/**/*.ts"]
+}

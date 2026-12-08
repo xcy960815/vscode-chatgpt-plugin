@@ -7,6 +7,8 @@ export function run(): Promise<void> {
   const mocha = new Mocha({
     ui: 'tdd',
     color: true,
+    // 打开编辑器、Diff 等 UI 操作比纯逻辑慢，默认 2 秒容易误报超时
+    timeout: 20000,
   });
 
   const testsRoot = path.resolve(__dirname, '..');

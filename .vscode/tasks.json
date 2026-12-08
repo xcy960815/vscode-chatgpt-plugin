@@ -1,20 +1,34 @@
 {
-	"version": "2.0.0",
-	"tasks": [
-		{
-			"type": "npm",
-			"script": "watch",
-			"group": "build",
-			"problemMatcher": "$esbuild-watch",
-			"isBackground": true,
-			"label": "npm: watch",
-		},
-		{
-			"type": "npm",
-			"script": "build",
-			"group": "build",
-			"problemMatcher": "$esbuild",
-			"label": "npm: build",
-		}
-	]
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "npm",
+      "script": "watch",
+      "group": "build",
+      "problemMatcher": "$esbuild-watch",
+      "isBackground": true,
+      "label": "npm: watch"
+    },
+    {
+      "type": "npm",
+      "script": "build",
+      "group": "build",
+      "problemMatcher": "$esbuild",
+      "label": "npm: build"
+    },
+    {
+      "type": "npm",
+      "script": "compile-tests",
+      "group": "build",
+      "problemMatcher": "$tsc",
+      "label": "npm: compile-tests"
+    },
+    {
+      // 集成测试前：先打包扩展（out/extension.js），再编译测试（out-test/）
+      "label": "build-tests",
+      "dependsOn": ["npm: build", "npm: compile-tests"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
 }
