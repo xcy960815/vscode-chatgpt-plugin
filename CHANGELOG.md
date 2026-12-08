@@ -39,8 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - `clearSession` now also wipes all persisted conversation history.
 - `clear-conversation` resets `currentConversationId` so the next question starts a fresh conversation.
 - `resolveWebviewView` sends history list to the frontend on panel open.
-- Support for `reasoningEffort` config (`low` / `medium` / `high`) for o-series reasoning models.
-- New models to the enum: `gpt-4o-2024-11-20`, `o3`, `o3-mini`, `o4-mini`.
+- Support for `reasoningEffort` config (`low` / `medium` / `high`) for reasoning models.
+- Model list updated to current OpenAI models: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (new default, the cheapest model), `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`.
 - Husky v9 + lint-staged for pre-commit ESLint and Prettier checks.
 - commitlint for Conventional Commits enforcement on commit messages.
 - `.editorconfig` for consistent editor settings across contributors.
@@ -64,6 +64,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - `delay` dependency (replaced by the webview-ready handshake).
 
 ### Fixed
+
+- The default API base URL `https://api.openai.com` was passed to the `openai` SDK as-is, which expects the `/v1` path (`https://api.openai.com/v1`), so requests went to the wrong URL. The default is now empty (SDK default), and the old default is not migrated.
+- API Key input boxes showed the raw i18n key as placeholder (`placeHolder` vs `placeholder` key mismatch); the key is now also entered in a password field.
+- Missing English text for the send button tooltip.
 
 - DOM overwrite bug: all `add-answer` messages used `currentConversationId` as DOM element ID, causing every answer in a conversation to overwrite the first answer bubble. Each request now generates a unique `currentMessageId`.
 - Frontend prompt concatenation leaked file content into the user bubble; `attachedContent` is now sent as a separate field and only concatenated on the backend.
@@ -94,10 +98,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - WebView third-party libraries (highlight.js, marked, DOMPurify, turndown) are now npm dependencies bundled by esbuild into `media/dist/vendor.js` (entry: `src/webview/vendor.js`), replacing the hand-copied files in `media/`. This makes them visible to `npm audit` / Dependabot. Upgrades: marked 4.2.12 → 18 (code highlighting moved to `marked-highlight`; headings no longer get auto-generated `id`s), highlight.js 11.7 → 11.12 (only the ~37 "common" languages are bundled; others render as plain text), turndown 7.1.1 → 7.2. Code blocks with a known language tag are now highlighted as that language instead of auto-detected. The project's own code color theme was renamed from `media/highlight.min.css` to `media/code-theme.css`.
 - Minimum VS Code version raised from `1.73.0` to `1.90.0` (Node.js 20, required by `openai` v6).
-- `chatgpt.gpt.temperature` is validated to `0–2`, `chatgpt.gpt.maxTokens` to `>= 1`.
+- **Own settings page** — all options moved out of VS Code Settings into a dedicated settings tab (gear icon in the chat panel title bar, or **ChatGPT: Open Settings**). Categories: General, Account & API, Models, Prompts, Context Menu, Conversation History, About. Changes save immediately with inline validation and per-item "Reset to default". `contributes.configuration` was removed from `package.json`, so nothing shows up when searching `chatgpt` in VS Code Settings, and per-workspace overrides are no longer possible.
+- Settings are stored in the extension's `globalState` (only changed values are kept, so built-in prompts follow the UI language). A new **Sync settings** switch (on by default) adds them to VS Code Settings Sync; the API Key and conversation history are never synced.
+- Existing `chatgpt.*` values in `settings.json` are migrated once on first launch (user-level first, then workspace). A model that has been shut down or announced for shutdown is dropped in favor of the default model; any other model that is not in the list (e.g. one from an OpenAI-compatible service) becomes the custom model name. A plain-text `chatgpt.gpt.apiKey` is moved to SecretStorage and the user is asked to delete it from `settings.json`.
+- Temperature is validated to `0–2`, max tokens to `>= 1`.
 - Conversation history is now ordered and trimmed by **last activity** instead of creation time: continuing **or opening** an old conversation moves it to the top, and when the 20-conversation limit is exceeded the least recently used one is removed. Conversations get a new `updatedAt` field; data saved by older versions falls back to `createdAt`. The history list shows the last activity time.
-- New `chatgpt.gpt.reasoningMaxTokens` (default `16384`) for o-series models, sent as `max_completion_tokens`. Hidden reasoning tokens count toward this limit, so the 4096 `maxTokens` default was often exhausted before any answer was produced.
-- `o1-mini` removed from the model dropdown. If it (or `o1-preview`) is still configured, system messages are sent as user messages and `reasoning_effort` is omitted, since these models support neither.
+- New **Reasoning max tokens** setting (default `16384`) for reasoning models, sent as `max_completion_tokens`. Hidden reasoning tokens count toward this limit, so the 4096 `maxTokens` default was often exhausted before any answer was produced.
+- Removed all previous models from the list, as OpenAI has shut them down or announced their shutdown: `gpt-3.5-turbo`, `gpt-4`, `gpt-4-turbo`, `o1`, `o3-mini`, `o4-mini` (shut down 2026-10-23), `o3` (2026-12-11), `gpt-4o`, `gpt-4o-mini`, `gpt-4o-2024-11-20` (2027-01-14). A saved model that is no longer in the list falls back to the default model.
+- GPT-5 and later models are now treated as reasoning models (previously only `o*`): they get `max_completion_tokens` and `reasoning_effort` instead of `max_tokens` and `temperature`, which these models reject. Temperature and Max tokens now only apply to non-reasoning custom models.
+- The token usage bar in the chat panel now uses the selected model's context window (1,050,000 for listed models) instead of a fixed 128K.
+- **Model list from the API** — the settings page fetches the models available to your account from `GET /models` of the configured API base URL (using the same base URL, API key and organization as chat requests), so models from OpenAI-compatible services can be picked directly. Non-chat models (embeddings, audio, transcription, images, moderation, …) are filtered out by name; models with a `shutdown_date` are labelled. The list is cached per base URL on this machine (not synced), refreshed automatically when the settings page opens and the cache is older than a day or the API key / base URL / organization changed, and can be refreshed manually. On failure the previous result and the built-in recommended models are kept. The model field is now a searchable combobox, and a saved model that is neither built-in nor in the fetched list falls back to the default model.
+- New **Reasoning parameters** setting: Auto (by model name, the previous behavior) / Reasoning model / Non-reasoning model, for OpenAI-compatible models whose names are detected incorrectly.
 - When a reasoning model exhausts its token limit without producing an answer, a clear error is shown instead of an empty bubble.
 - Internal refactor (no behavior change): `customPrompt1` / `customPrompt2` / `adhoc` / built-in context-menu commands share one selection + prompt helper; pure logic moved out of `ChatgptViewProvider` into `code-merge.ts`, `prompt-builder.ts` and `pending-message-queue.ts`.
 - Added mocha unit tests for `code-indent`, `text-replace`, `code-merge`, `prompt-builder`, `pending-message-queue` and `ConversationStore` (`npm run test:unit`, no VS Code instance needed). `npm test` now also runs them.

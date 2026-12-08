@@ -32,18 +32,19 @@
 - **Code Actions** — Select code, right-click to add tests, find bugs, optimize, explain, add comments, or complete code.
 - **Modern UI** — Pure CSS design that follows VS Code theming, with dark/light mode support, message bubbles, and smooth animations.
 - **Smart Defaults** — Tuned for developers: `temperature: 0.2` for deterministic output, `maxTokens: 4096` for long responses.
-- **Reasoning Model Support** — Native support for OpenAI o-series reasoning models (`o1`, `o3`, `o3-mini`, `o4-mini`) with configurable `reasoningEffort`.
+- **Current Models** — GPT-6 and GPT-5.x reasoning models with configurable reasoning effort.
 - **Internationalization** — Built-in support for English and 中文.
 
 ## Supported Models
 
-| Category  | Models                                       |
-| --------- | -------------------------------------------- |
-| GPT-4o    | `gpt-4o`, `gpt-4o-mini`, `gpt-4o-2024-11-20` |
-| Reasoning | `o4-mini`, `o3`, `o3-mini`, `o1`             |
-| Legacy    | `gpt-4-turbo`, `gpt-4`, `gpt-3.5-turbo`      |
+| Family | Models                                                                  |
+| ------ | ----------------------------------------------------------------------- |
+| GPT-6  | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (default) |
+| GPT-5  | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`               |
 
-You can also enter any custom model name via the `chatgpt.gpt.customModel` setting.
+These are the built-in recommendations. The settings page also fetches the models available to your account from the `/models` endpoint of the configured API base URL (non-chat models are hidden), so models from OpenAI-compatible services show up too. The list is cached per base URL and can be refreshed manually; if fetching fails, the built-in list is used. Models not in the list can be entered as **Custom model name**.
+
+GPT-5 and later and o-series models are sent as reasoning models (`max_completion_tokens`, `reasoning_effort`); other models use **Temperature** and **Max tokens**. If a model is detected incorrectly, set **Reasoning parameters** on the settings page.
 
 ## Prerequisites
 
@@ -59,22 +60,19 @@ You can also enter any custom model name via the `chatgpt.gpt.customModel` setti
 
 ## Configuration
 
-Open Settings and search for `chatgpt` to find all options:
+All options live on the extension's own settings page: click the **gear** icon in the chat panel title bar, or run **ChatGPT: Open Settings** from the Command Palette. Changes are saved immediately.
 
-| Setting | Default | Description |
-| --- | --- | --- |
-| `chatgpt.gpt.apiKey` | — | OpenAI API key in plain text. Prefer the in-panel **Login** / **Update Key**, which stores it in VS Code SecretStorage |
-| `chatgpt.gpt.model` | `gpt-4o-mini` | Model to use for completions |
-| `chatgpt.gpt.customModel` | — | Override with any custom model name |
-| `chatgpt.gpt.reasoningEffort` | `medium` | Reasoning effort for o-series models: `low` / `medium` / `high` |
-| `chatgpt.gpt.maxTokens` | `4096` | Max tokens in the response |
-| `chatgpt.gpt.reasoningMaxTokens` | `16384` | Max completion tokens for o-series models (includes hidden reasoning tokens) |
-| `chatgpt.gpt.temperature` | `0.2` | Sampling temperature (ignored for o-series models) |
-| `chatgpt.gpt.apiBaseUrl` | `https://api.openai.com` | Custom API base URL |
-| `chatgpt.gpt.organization` | — | OpenAI Organization ID |
-| `chatgpt.gpt.systemMessage` | _(built-in)_ | Custom system prompt |
-| `chatgpt.response.autoScroll` | `true` | Auto-scroll to latest message |
-| `chatgpt.response.subscribeToResponse` | `false` | Notification when AI responds |
+| Category | Settings |
+| --- | --- |
+| General | Auto-scroll, notify when a response is ready, settings sync |
+| Account & API | API Key (stored in the OS keychain), API base URL, organization ID |
+| Models | Model (list fetched from the API), custom model name, reasoning parameters, temperature, max tokens, reasoning effort, reasoning max tokens |
+| Prompts | System prompt |
+| Context Menu | Show/hide each context-menu command and edit its prompt |
+| Conversation History | Number of saved conversations, clear all history |
+| About | Version information and links |
+
+> Upgrading from an older version: `chatgpt.*` values in `settings.json` are migrated once on first launch and are no longer read afterwards. You can then delete them from `settings.json` — especially a plain-text `chatgpt.gpt.apiKey`.
 
 ## Usage
 
@@ -104,7 +102,7 @@ Select code in the editor, right-click, and choose an action from the context me
 
 ### API Key Setup
 
-On first launch, click the **Login** button in the chat panel. If no API key is detected, a dialog will prompt you to enter one. The key is stored in VS Code's SecretStorage (your OS keychain) and never written to `settings.json`. Keys saved by older versions in global state are migrated automatically on startup.
+On first launch, click the **Login** button in the chat panel, or set the key under **Settings → Account & API**. If no API key is detected, a dialog will prompt you to enter one. The key is stored in VS Code's SecretStorage (your OS keychain) and never written to `settings.json`. Keys saved by older versions in global state are migrated automatically on startup.
 
 <p align="center">
   <img src="./imgs/setting.jpg" alt="Settings" width="500" />
@@ -157,6 +155,10 @@ src/
 ├── i18n.ts                    # Internationalization helper
 ├── openai-service.ts          # OpenAI SDK wrapper
 ├── conversation-store.ts      # Conversation history persistence
+├── settings/                  # Own settings page: schema, store, webview panel
+├── webview-security.ts        # Shared CSP / nonce for webviews
+├── models.ts                  # Model list, reasoning detection, /models filtering (pure logic)
+├── model-catalog.ts           # Fetch and cache the model list from the API
 ├── diff-apply.ts              # "Apply" diff view and one-click write-back
 ├── code-merge.ts              # Merge AI code into the file (pure logic)
 ├── code-indent.ts             # Indentation alignment (pure logic)

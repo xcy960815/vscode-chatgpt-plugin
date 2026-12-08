@@ -32,18 +32,19 @@
 - **代码操作** — 选中代码后右键，可添加测试、查找 Bug、优化代码、解释代码、添加注释或补全代码。
 - **现代化 UI** — 纯 CSS 设计，完全跟随 VS Code 主题，支持深色/浅色模式、消息气泡和平滑动画。
 - **开发者友好默认值** — `temperature: 0.2` 确保代码输出稳定确定，`maxTokens: 4096` 支持长文本生成。
-- **推理模型支持** — 原生支持 OpenAI o 系列推理模型（`o1`、`o3`、`o3-mini`、`o4-mini`），可配置 `reasoningEffort`。
+- **最新模型** — 支持 GPT-6 和 GPT-5.x 推理模型，可配置推理力度。
 - **国际化** — 内置中文和英文支持。
 
 ## 支持的模型
 
-| 类别     | 模型                                         |
-| -------- | -------------------------------------------- |
-| GPT-4o   | `gpt-4o`、`gpt-4o-mini`、`gpt-4o-2024-11-20` |
-| 推理模型 | `o4-mini`、`o3`、`o3-mini`、`o1`             |
-| 旧版模型 | `gpt-4-turbo`、`gpt-4`、`gpt-3.5-turbo`      |
+| 系列  | 模型                                                                  |
+| ----- | --------------------------------------------------------------------- |
+| GPT-6 | `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-6-luna`（默认） |
+| GPT-5 | `gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5`             |
 
-也可以通过 `chatgpt.gpt.customModel` 设置项输入任意自定义模型名称。
+以上是内置的推荐模型。设置页还会从当前 API 地址的 `/models` 接口获取账号可用的模型（已隐藏非对话模型），所以兼容 OpenAI 接口的服务的模型也会出现在列表里。列表按 API 地址缓存，可以手动刷新；获取失败时使用内置列表。列表里没有的模型可以填到“自定义模型名”。
+
+GPT-5 及之后和 o 系列按推理模型发送（`max_completion_tokens`、`reasoning_effort`），其他模型使用 Temperature 和最大 Token 数。判断错了时，可以在设置页的“推理参数”中手动指定。
 
 ## 前提条件
 
@@ -59,22 +60,19 @@
 
 ## 配置项
 
-在设置中搜索 `chatgpt` 即可查看所有选项：
+所有配置都在插件自己的设置页里：点击聊天面板标题栏的**齿轮**图标，或在命令面板运行 **ChatGPT: 打开设置**。修改后立即保存。
 
-| 配置项 | 默认值 | 说明 |
-| --- | --- | --- |
-| `chatgpt.gpt.apiKey` | — | OpenAI API 密钥，此处为明文存储。建议使用面板中的 **登录** / **更新 Key**，会保存到 VS Code SecretStorage |
-| `chatgpt.gpt.model` | `gpt-4o-mini` | 使用的语言模型 |
-| `chatgpt.gpt.customModel` | — | 覆盖为任意自定义模型名称 |
-| `chatgpt.gpt.reasoningEffort` | `medium` | o 系列推理模型的推理力度：`low` / `medium` / `high` |
-| `chatgpt.gpt.maxTokens` | `4096` | 响应的最大 Token 数 |
-| `chatgpt.gpt.reasoningMaxTokens` | `16384` | o 系列推理模型的最大生成 Token 数（包含隐藏的推理 Token） |
-| `chatgpt.gpt.temperature` | `0.2` | 采样温度（o 系列推理模型会忽略此设置） |
-| `chatgpt.gpt.apiBaseUrl` | `https://api.openai.com` | 自定义 API 地址 |
-| `chatgpt.gpt.organization` | — | OpenAI 组织 ID |
-| `chatgpt.gpt.systemMessage` | _（内置）_ | 自定义系统提示词 |
-| `chatgpt.response.autoScroll` | `true` | 自动滚动到最新消息 |
-| `chatgpt.response.subscribeToResponse` | `false` | AI 回复时发送通知 |
+| 分类 | 包含的设置 |
+| --- | --- |
+| 通用 | 自动滚动、回复完成时通知、设置同步 |
+| 账号与 API | API Key（保存在系统钥匙串）、API 地址、组织 ID |
+| 模型 | 模型（列表从 API 获取）、自定义模型名、推理参数、Temperature、最大 Token 数、推理力度、推理最大 Token 数 |
+| 提示词 | 系统提示词 |
+| 右键菜单 | 各右键命令是否显示，以及各自的 Prompt |
+| 对话历史 | 已保存的对话数量、清空全部历史 |
+| 关于 | 版本信息和相关链接 |
+
+> 从旧版本升级时，`settings.json` 中的 `chatgpt.*` 配置会在首次启动时自动迁移一次，之后不再读取。迁移完成后可以把它们从 `settings.json` 中删除，尤其是明文保存的 `chatgpt.gpt.apiKey`。
 
 ## 使用方法
 
@@ -104,7 +102,7 @@
 
 ### API 密钥配置
 
-首次启动时，点击聊天面板中的 **登录** 按钮。如果未检测到 API 密钥，系统会弹窗提示输入。密钥保存在 VS Code 的 SecretStorage（系统钥匙串）中，不会写入 `settings.json`；旧版本存放在全局状态中的明文密钥会在启动时自动迁移。
+首次启动时，点击聊天面板中的 **登录** 按钮，或在「设置 → 账号与 API」中设置。如果未检测到 API 密钥，系统会弹窗提示输入。密钥保存在 VS Code 的 SecretStorage（系统钥匙串）中，不会写入 `settings.json`；旧版本存放在全局状态中的明文密钥会在启动时自动迁移。
 
 <p align="center">
   <img src="./imgs/setting.jpg" alt="设置" width="500" />
@@ -157,6 +155,10 @@ src/
 ├── i18n.ts                    # 国际化工具
 ├── openai-service.ts          # OpenAI SDK 封装
 ├── conversation-store.ts      # 对话历史持久化
+├── settings/                  # 插件自己的设置页：设置项定义、存储、页面
+├── webview-security.ts        # webview 共用的 CSP / nonce
+├── models.ts                  # 模型列表、推理模型判断、/models 结果过滤（纯逻辑）
+├── model-catalog.ts           # 从 API 获取并缓存模型列表
 ├── diff-apply.ts              # Apply 的 Diff 视图与一键写回
 ├── code-merge.ts              # 把 AI 代码合并进文件（纯逻辑）
 ├── code-indent.ts             # 缩进对齐（纯逻辑）
