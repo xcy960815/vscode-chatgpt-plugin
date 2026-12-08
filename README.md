@@ -102,7 +102,7 @@ Select code in the editor, right-click, and choose an action from the context me
 
 ### API Key Setup
 
-On first launch, click the **Login** button in the chat panel, or set the key under **Settings → Account & API**. If no API key is detected, a dialog will prompt you to enter one. The key is stored in VS Code's SecretStorage (your OS keychain) and never written to `settings.json`. Keys saved by older versions in global state are migrated automatically on startup.
+Open the settings page (gear icon in the chat panel title bar) → **Account & API**, paste your key into the input box and click **Save**. If you send a message without a key, the chat panel shows a hint and opens this page for you — there are no pop-up dialogs. The key is stored in VS Code's SecretStorage (your OS keychain) and never written to `settings.json`. Keys saved by older versions in global state are migrated automatically on startup.
 
 <p align="center">
   <img src="./imgs/setting.jpg" alt="Settings" width="500" />

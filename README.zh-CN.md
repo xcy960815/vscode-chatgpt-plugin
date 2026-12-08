@@ -102,7 +102,7 @@ GPT-5 及之后和 o 系列按推理模型发送（`max_completion_tokens`、`re
 
 ### API 密钥配置
 
-首次启动时，点击聊天面板中的 **登录** 按钮，或在「设置 → 账号与 API」中设置。如果未检测到 API 密钥，系统会弹窗提示输入。密钥保存在 VS Code 的 SecretStorage（系统钥匙串）中，不会写入 `settings.json`；旧版本存放在全局状态中的明文密钥会在启动时自动迁移。
+打开设置页（聊天面板标题栏的齿轮图标）→「账号与 API」，在输入框里粘贴 Key 后点击 **保存**。没有 Key 时发送消息，聊天面板会给出提示并自动打开这个页面，不会再弹出输入框。密钥保存在 VS Code 的 SecretStorage（系统钥匙串）中，不会写入 `settings.json`；旧版本存放在全局状态中的明文密钥会在启动时自动迁移。
 
 <p align="center">
   <img src="./imgs/setting.jpg" alt="设置" width="500" />
