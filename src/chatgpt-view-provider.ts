@@ -1,11 +1,15 @@
-import delay from 'delay';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { alignIndentation, indentWidth, IndentStyle } from './code-indent';
 import { OpenAIService } from './openai-service';
 import { configManager } from './config';
 import { ConversationStore } from './conversation-store';
+import { mergeAiIntoDocument } from './code-merge';
+import { DiffApplyManager } from './diff-apply';
 import { i18n } from './i18n';
+import { PendingMessageQueue } from './pending-message-queue';
+import { buildQuestion, hasUnclosedCodeFence } from './prompt-builder';
 // import { OnDidReceiveMessageOptions, SendApiRequestOption, WebviewMessageOptions } from './types';
 
 export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
@@ -17,10 +21,13 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
   private currentConversationId: string = '';
   private currentMessageId: string = '';
   private response: string = '';
-  private pendingWebviewMessage: WebviewMessageOptions | null = null;
+  /** 前端脚本已加载并注册消息监听（收到 webview-ready）后才直接发送消息 */
+  private webviewReady = false;
+  /** 前端就绪前发出的消息，就绪后按顺序补发 */
+  private pendingMessages = new PendingMessageQueue<WebviewMessageOptions>();
   private conversationStore: ConversationStore;
 
-  constructor(private context: vscode.ExtensionContext) {
+  constructor(private context: vscode.ExtensionContext, private diffManager: DiffApplyManager) {
     this.conversationStore = new ConversationStore(context);
     this.initConfig();
   }
@@ -43,9 +50,11 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
           }
           break;
         case 'insert-code':
-          const code = data.value || '';
-          const escapedString = code.replace(/\$/g, '\\$');
-          vscode.window.activeTextEditor?.insertSnippet(new vscode.SnippetString(escapedString));
+          // appendText 会正确转义 snippet 语法中的 $、}、\，保证代码原样插入，
+          // 同时保留 insertSnippet 的自动缩进与多光标行为
+          vscode.window.activeTextEditor?.insertSnippet(
+            new vscode.SnippetString().appendText(data.value || ''),
+          );
           break;
         case 'open-newtab':
           const document = await vscode.workspace.openTextDocument({
@@ -88,8 +97,11 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
         case 'get-current-file':
           this.handleGetCurrentFile();
           break;
+        case 'webview-ready':
+          this.handleWebviewReady();
+          break;
         case 'apply-code':
-          this.handleApplyCode(data);
+          await this.handleApplyCode(data);
           break;
         default:
           break;
@@ -103,15 +115,21 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     _token: vscode.CancellationToken,
   ) {
     this.webView = webviewView;
+    this.webviewReady = false;
     webviewView.webview.options = {
       enableScripts: true,
       localResourceRoots: [this.context.extensionUri],
     };
     webviewView.webview.html = this.getWebviewHtml(webviewView.webview);
     this.webviewViewOnDidReceiveMessage(webviewView);
-
-    // WebView 就绪后发送历史列表
-    this.sendHistoryList();
+    webviewView.onDidDispose(() => {
+      if (this.webView === webviewView) {
+        this.webView = undefined;
+        this.webviewReady = false;
+        this.pendingMessages.clear();
+      }
+    });
+    // 模型名称、历史列表等初始状态在前端发来 webview-ready 后推送（见 handleWebviewReady）
   }
 
   private stopGenerating(): void {
@@ -152,11 +170,16 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  /** 将 AI 代码与当前编辑器内容做 Diff 对比 */
-  private handleApplyCode(data: OnDidReceiveMessageOptions): void {
+  /** 将 AI 代码与当前编辑器内容做 Diff 对比；确认后可在 Diff 标题栏一键写回 */
+  private async handleApplyCode(data: OnDidReceiveMessageOptions): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
       vscode.window.showWarningMessage('No active editor to apply code to.');
+      return;
+    }
+    // 焦点停在上一个 AI Diff 的虚拟文档上时，无法确定要修改哪个文件
+    if (this.diffManager.isDiffDocument(editor.document.uri)) {
+      vscode.window.showWarningMessage(i18n.t('chatgpt.pageMessage.applyDiff.pendingDiff'));
       return;
     }
 
@@ -168,102 +191,61 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
 
     const document = editor.document;
     const selection = editor.selection;
-    const hasSelection = !selection.isEmpty;
+    const style = this.getIndentStyle(editor);
+    const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    const fileName = path.basename(document.fileName);
+    const fullText = document.getText();
+    const aiLines = aiCode.split(/\r?\n/);
 
-    // 生成唯一 scheme 避免多次点击时 provider 冲突
-    const scheme = `chatgpt-diff-${Date.now()}`;
-    const langExt = document.languageId;
-
-    let leftUri: vscode.Uri;
-    let rightUri: vscode.Uri;
-    let title: string;
-
-    if (hasSelection) {
+    if (!selection.isEmpty) {
       // 选区模式：原始选区 vs AI 代码
-      const originalText = document.getText(selection);
-      leftUri = vscode.Uri.parse(`${scheme}:Original%20Selection.${langExt}`);
-      rightUri = vscode.Uri.parse(`${scheme}:AI%20Code.${langExt}`);
-      title = `Original Selection ↔ AI Code (${path.basename(document.fileName)})`;
+      // 选区从行首缩进区内开始时（最常见的整行/整块选择），把左侧扩展到行首，
+      // 两侧都带完整缩进，AI 代码再对齐到选区首个非空行的缩进；
+      // 选区从行中间开始（如只选了一个表达式）时不调整缩进
+      const startLine = document.lineAt(selection.start.line);
+      const fromLineStart = selection.start.character <= startLine.firstNonWhitespaceCharacterIndex;
+      const range = fromLineStart
+        ? new vscode.Range(startLine.range.start, selection.end)
+        : selection;
+      const originalText = document.getText(range);
+      const anchorLine = originalText.split(/\r?\n/).find((l) => l.trim().length > 0);
+      const aiText = (
+        fromLineStart && anchorLine !== undefined
+          ? alignIndentation(aiLines, indentWidth(anchorLine, style.tabSize), style)
+          : aiLines
+      ).join(eol);
 
-      this.registerDiffProvider(scheme, originalText, aiCode);
+      const start = document.offsetAt(range.start);
+      const end = document.offsetAt(range.end);
+      await this.diffManager.open({
+        document,
+        leftContent: originalText,
+        leftLabel: 'Original Selection',
+        rightContent: aiText,
+        rightLabel: 'AI Code',
+        title: `Original Selection ↔ AI Code (${fileName})`,
+        modifiedText: fullText.slice(0, start) + aiText + fullText.slice(end),
+      });
     } else {
-      // 全文模式：将 AI 代码智能合并到全文，生成有意义的 diff
-      const fullText = document.getText();
-      const mergedText = this.mergeAiIntoDocument(fullText, aiCode);
-      leftUri = document.uri;
-      rightUri = vscode.Uri.parse(`${scheme}:AI%20Modified.${langExt}`);
-      title = `Current File ↔ AI Modified (${path.basename(document.fileName)})`;
-
-      this.registerDiffProvider(scheme, fullText, mergedText);
+      // 全文模式：将 AI 代码智能合并到全文，左侧直接是当前文件
+      const mergedText = mergeAiIntoDocument(fullText, aiCode, style);
+      await this.diffManager.open({
+        document,
+        rightContent: mergedText,
+        rightLabel: 'AI Modified',
+        title: `Current File ↔ AI Modified (${fileName})`,
+        modifiedText: mergedText,
+      });
     }
-
-    vscode.commands.executeCommand('vscode.diff', leftUri, rightUri, title);
   }
 
-  /**
-   * 将 AI 代码智能合并到原始文档中。
-   * 策略：用 AI 代码的首尾非空行作为锚点，在原文中定位替换区域。
-   * 若无法定位，则直接用 AI 代码替换全文（保守降级）。
-   */
-  private mergeAiIntoDocument(fullText: string, aiCode: string): string {
-    const aiLines = aiCode.split('\n');
-    const docLines = fullText.split('\n');
-
-    // AI 代码显著比原文长 → 视为全文重写
-    if (aiLines.length > docLines.length * 1.5) {
-      return aiCode;
-    }
-
-    // 提取 AI 代码首尾非空行作为锚点
-    const firstNonEmpty = aiLines.find((l) => l.trim().length > 0);
-    const lastNonEmpty = [...aiLines].reverse().find((l) => l.trim().length > 0);
-
-    if (!firstNonEmpty || !lastNonEmpty) {
-      return aiCode;
-    }
-
-    const firstIdx = docLines.findIndex((l) => l.trim() === firstNonEmpty.trim());
-    const lastIdx = docLines.findIndex((l) => l.trim() === lastNonEmpty.trim());
-
-    // 锚点有效且顺序正确 → 执行合并替换
-    if (firstIdx !== -1 && lastIdx !== -1 && lastIdx >= firstIdx) {
-      const before = docLines.slice(0, firstIdx);
-      const after = docLines.slice(lastIdx + 1);
-      return [...before, ...aiLines, ...after].join('\n');
-    }
-
-    // 锚点无效 → 降级为全文替换
-    return aiCode;
-  }
-
-  /** 注册一次性 TextDocumentContentProvider，diff 关闭后自动销毁 */
-  private registerDiffProvider(scheme: string, originalContent: string, aiContent: string): void {
-    const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
-      provideTextDocumentContent(uri: vscode.Uri): string {
-        // 左侧（Original）或右侧（AI）通过 path 区分
-        if (uri.path.includes('Original')) {
-          return originalContent;
-        }
-        return aiContent;
-      },
-    });
-
-    // 监听编辑器关闭事件，自动销毁 provider 释放资源
-    const disposable = vscode.window.onDidChangeVisibleTextEditors(() => {
-      const stillOpen = vscode.window.visibleTextEditors.some(
-        (e) => e.document.uri.scheme === scheme,
-      );
-      if (!stillOpen) {
-        provider.dispose();
-        disposable.dispose();
-      }
-    });
-
-    // 兜底：5 分钟后强制销毁，防止极端情况下永不触发
-    setTimeout(() => {
-      provider.dispose();
-      disposable.dispose();
-    }, 5 * 60 * 1000);
+  /** 读取编辑器的缩进设置（VS Code 已按 detectIndentation 解析为实际值） */
+  private getIndentStyle(editor: vscode.TextEditor): IndentStyle {
+    const { insertSpaces, tabSize } = editor.options;
+    return {
+      insertSpaces: typeof insertSpaces === 'boolean' ? insertSpaces : true,
+      tabSize: typeof tabSize === 'number' && tabSize > 0 ? tabSize : 4,
+    };
   }
 
   /** 将选中代码作为附件发送到 Webview（Ask with Selection） */
@@ -292,16 +274,21 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     this.sendMessageToWebview({ type: 'load-history', history: [] }, true);
   }
 
-  public async initConfig(gptConfigChanged?: boolean): Promise<boolean> {
+  /**
+   * 确保 API Key 存在且 OpenAIService 已创建。
+   * 注意：配置变化时不再重建 service —— 模型/参数每次请求实时读取，
+   * apiKey / apiBaseUrl / organization 的变化由 OpenAIService 内部检测并重建客户端，
+   * 从而保留当前对话上下文，避免保存时覆盖历史记录。
+   */
+  public async initConfig(): Promise<boolean> {
     const hasApiKey = await this.checkAPIExistence();
     if (!hasApiKey) {
       return false;
     }
-    if (!this.openaiService || gptConfigChanged) {
-      return await this.initChatGPTModel();
-    } else {
-      return true;
+    if (!this.openaiService) {
+      this.openaiService = new OpenAIService();
     }
+    return true;
   }
 
   private async checkAPIExistence(): Promise<boolean> {
@@ -310,11 +297,6 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     } else {
       return true;
     }
-  }
-
-  private async initChatGPTModel(): Promise<boolean> {
-    this.openaiService = new OpenAIService();
-    return true;
   }
 
   private async promptApiKey(): Promise<boolean> {
@@ -375,37 +357,13 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private buildQuestion(
-    question: string,
-    code?: string,
-    language?: string,
-    fileName?: string,
-  ): string {
-    if (!!code) {
-      const contextParts: string[] = [];
-      if (language) {
-        contextParts.push(`language: ${language}`);
-      }
-      if (fileName) {
-        contextParts.push(`file: ${fileName}`);
-      }
-      const contextPrefix = contextParts.length > 0 ? `[${contextParts.join(', ')}] ` : '';
-      question = `${question}\n\n${contextPrefix}\`\`\`${language || ''}\n${code}\n\`\`\``;
-    }
-    return question;
-  }
-
   public async showWebview(): Promise<void> {
-    if (this.webView === undefined) {
-      await vscode.commands.executeCommand('vscode-chatgpt-plugin.view.focus');
-      await delay(250);
-      if (this.pendingWebviewMessage !== null) {
-        this.sendMessageToWebview(this.pendingWebviewMessage);
-        this.pendingWebviewMessage = null;
-      }
-    } else {
-      await this.webView?.show?.(true);
+    if (this.webView) {
+      this.webView.show?.(true);
+      return;
     }
+    // 首次打开：聚焦视图会触发 resolveWebviewView；前端就绪前发出的消息进入队列，就绪后按顺序补发
+    await vscode.commands.executeCommand('vscode-chatgpt-plugin.view.focus');
   }
 
   private createAbortController(): void {
@@ -419,7 +377,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async checkForContinuation(option: SendApiRequestOption): Promise<void> {
-    const hasContinuation = this.response.split('```').length % 2 === 0;
+    const hasContinuation = hasUnclosedCodeFence(this.response);
     if (hasContinuation) {
       this.response = this.response + ' \r\n ```\r\n';
       const dontCompleteMessage = i18n.t('chatgpt.pageMessage.dontComplete.message');
@@ -464,10 +422,12 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     }
     this.response = '';
 
-    const question = this.buildQuestion(prompt, option.code, option.language, option.fileName);
+    const question = buildQuestion(prompt, option.code, option.language, option.fileName);
     await this.showWebview();
     this.inProgress = true;
     this.createAbortController();
+    // 记录本次请求自己的 controller，用来判断异常是否由“停止生成”引起
+    const abortController = this.abortController;
     this.sendMessageToWebview({
       type: 'show-in-progress',
       inProgress: this.inProgress,
@@ -514,6 +474,12 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       this.sendHistoryList();
       await this.subscribeResponseDialog();
     } catch (error: any) {
+      // 用户点击“停止生成”：stopGenerating 已渲染部分回答，这里只保存记录，不显示错误气泡
+      if (abortController?.signal.aborted) {
+        await this.saveCurrentConversation();
+        this.sendHistoryList();
+        return;
+      }
       const statusCode = error?.status || error?.statusCode || 'Error';
       const msg = error?.message || String(error);
       this.sendMessageToWebview({
@@ -528,6 +494,24 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** 前端脚本加载完成：先按顺序补发排队的消息，再推送当前状态（保证最新状态最后到达） */
+  private handleWebviewReady(): void {
+    this.webviewReady = true;
+    for (const message of this.pendingMessages.drain()) {
+      this.webView?.webview.postMessage(message);
+    }
+    this.sendModelInfo();
+    this.sendHistoryList();
+  }
+
+  /** 同步面板底部显示的模型名称 */
+  public sendModelInfo(): void {
+    this.sendMessageToWebview(
+      { type: 'set-chatgpt-config', value: { model: configManager.model || 'gpt-3.5-turbo' } },
+      true,
+    );
+  }
+
   /** 发送历史列表到前端 */
   private sendHistoryList(): void {
     const all = this.conversationStore.getAll();
@@ -535,6 +519,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       id: c.id,
       title: c.title,
       createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
     }));
     this.sendMessageToWebview({ type: 'load-history', history });
   }
@@ -560,6 +545,11 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       conversationId: id,
       messages: conversation.messages,
     });
+
+    // 打开也算一次使用：移到历史列表最前。放在 load-conversation 之后发送，
+    // 前端已更新当前对话 id，刷新后的列表能正确高亮它
+    await this.conversationStore.touch(id);
+    this.sendHistoryList();
   }
 
   /** 删除指定历史对话 */
@@ -595,14 +585,18 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
+  /**
+   * 向前端发送消息。前端尚未就绪（首次打开、重新加载）时先放入队列，收到 webview-ready 后按顺序补发。
+   * @param ignoreMessageIfNullWebView 视图从未打开时直接丢弃（用于清空界面等无需补发的消息）
+   */
   public sendMessageToWebview(
     webviewMessage: WebviewMessageOptions,
     ignoreMessageIfNullWebView?: boolean,
   ): void {
-    if (this.webView) {
-      this.webView?.webview.postMessage(webviewMessage);
-    } else if (!ignoreMessageIfNullWebView) {
-      this.pendingWebviewMessage = webviewMessage;
+    if (this.webView && this.webviewReady) {
+      this.webView.webview.postMessage(webviewMessage);
+    } else if (this.webView || !ignoreMessageIfNullWebView) {
+      this.pendingMessages.push(webviewMessage);
     }
   }
 
@@ -612,12 +606,12 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     const webViewScriptPatch = path.join(this.context.extensionPath, 'media', 'web-view.js');
     let html = fs.readFileSync(webviewHtmlPath, 'utf-8');
     let script = fs.readFileSync(webViewScriptPatch, 'utf-8');
+    const nonce = this.getRandomId();
+    const cspSource = webview?.cspSource ?? '';
 
     const documentPath = path.dirname(webviewHtmlPath);
     html = html.replace(/(<link.+?href="|<script.+?src="|<img.+?src=")(.+?)"/g, (_m, $1, $2) => {
-      return `${$1}${this.webView?.webview.asWebviewUri(
-        vscode.Uri.file(path.resolve(documentPath, $2)),
-      )}"`;
+      return `${$1}${webview?.asWebviewUri(vscode.Uri.file(path.resolve(documentPath, $2)))}"`;
     });
     html = html.replace(reg, (_match, matchedValue) => {
       return i18n.t(matchedValue);
@@ -625,9 +619,19 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     script = script.replace(reg, (_match, matchedValue) => {
       return i18n.t(matchedValue);
     });
+    // 内容安全策略：禁止内联脚本/事件处理器和外部资源，只允许扩展目录下的资源与带 nonce 的主脚本
+    const csp = [
+      "default-src 'none'",
+      `img-src ${cspSource} https: data:`,
+      `style-src ${cspSource} 'unsafe-inline'`,
+      `font-src ${cspSource}`,
+      `script-src ${cspSource} 'nonce-${nonce}'`,
+    ].join('; ');
+    html = html.replace('__CSP__', csp);
+    // 使用函数形式替换，避免脚本中的 `$&`、`$'` 等被当作替换模式
     html = html.replace(
       /<script nonce="nonce">(.*)<\/script>/,
-      `<script nonce=${this.getRandomId()}>${script}</script>`,
+      () => `<script nonce="${nonce}">${script}</script>`,
     );
     return html;
   }

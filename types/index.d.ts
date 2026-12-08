@@ -12,6 +12,7 @@ declare const WebviewMessageOptionssTypeEnums: {
   LoadConversation: 'load-conversation';
   CurrentFileData: 'current-file-data';
   SelectionData: 'selection-data';
+  SetChatgptConfig: 'set-chatgpt-config';
 };
 
 /**
@@ -27,6 +28,8 @@ declare interface HistoryItem {
   id: string;
   title: string;
   createdAt: number;
+  /** 最近活动时间，旧数据可能没有 */
+  updatedAt?: number;
 }
 
 /**
@@ -43,7 +46,8 @@ declare interface HistoryMessage {
 declare interface WebviewMessageOptions {
   type: WebviewMessageOptionType;
   code?: string;
-  value?: string | import('vscode').WorkspaceConfiguration;
+  /** set-chatgpt-config 时为 { model }，其余消息为字符串 */
+  value?: string | { model?: string };
   showConversations?: boolean;
   inProgress?: boolean;
   done?: boolean;
@@ -79,6 +83,7 @@ declare const OnDidReceiveMessageOptionsTypeEnums: {
   DeleteConversation: 'delete-conversation';
   GetCurrentFile: 'get-current-file';
   ApplyCode: 'apply-code';
+  WebviewReady: 'webview-ready';
 };
 
 /**

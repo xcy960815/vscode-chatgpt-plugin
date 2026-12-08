@@ -3,15 +3,18 @@ import * as vscode from 'vscode';
 import ChatgptViewProvider from './chatgpt-view-provider';
 import { registerCommands, setRightMenu } from './commands';
 import { configManager } from './config';
+import { DiffApplyManager } from './diff-apply';
 import { i18n } from './i18n';
 
 export async function activate(context: vscode.ExtensionContext) {
   // 1. 初始化配置与国际化支持
-  configManager.init(context);
+  await configManager.init(context);
   i18n.init(context);
 
   // 2. 注册webview
-  const chatGptViewProvider = new ChatgptViewProvider(context);
+  const diffManager = new DiffApplyManager();
+  context.subscriptions.push(diffManager);
+  const chatGptViewProvider = new ChatgptViewProvider(context, diffManager);
   const webviewViewProvider = vscode.window.registerWebviewViewProvider(
     'vscode-chatgpt-plugin.view',
     chatGptViewProvider,
@@ -23,20 +26,19 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // 3. 注册所有的扩展命令
-  registerCommands(context, chatGptViewProvider);
+  registerCommands(context, chatGptViewProvider, diffManager);
 
   // 4. 监听配置文件变更
   const vscodeConfigChanged = vscode.workspace.onDidChangeConfiguration((event) => {
-    // 关于chatgpt的配置发生变更后重新 init 模型
+    // 其余 gpt.* 配置无需在此处理：模型与参数每次请求实时读取，
+    // apiKey / apiBaseUrl / organization 的变化由 OpenAIService 在下次请求时自动检测并重建客户端
+
+    // 模型变化时同步更新面板底部显示的模型名称
     if (
-      event.affectsConfiguration('chatgpt.gpt.apiBaseUrl') ||
       event.affectsConfiguration('chatgpt.gpt.model') ||
-      event.affectsConfiguration('chatgpt.gpt.organization') ||
-      event.affectsConfiguration('chatgpt.gpt.maxTokens') ||
-      event.affectsConfiguration('chatgpt.gpt.temperature') ||
-      event.affectsConfiguration('chatgpt.gpt.reasoningEffort')
+      event.affectsConfiguration('chatgpt.gpt.customModel')
     ) {
-      chatGptViewProvider.initConfig(true);
+      chatGptViewProvider.sendModelInfo();
     }
 
     if (
