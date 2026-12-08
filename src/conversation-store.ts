@@ -21,7 +21,7 @@ export function lastActiveAt(conversation: Conversation): number {
 }
 
 const STORAGE_KEY = 'chatgpt-conversations';
-const MAX_CONVERSATIONS = 20;
+export const MAX_CONVERSATIONS = 20;
 const MAX_TITLE_LENGTH = 30;
 
 export class ConversationStore {

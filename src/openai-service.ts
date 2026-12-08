@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { configManager } from './config';
 import { ChatMessage } from './conversation-store';
 import { i18n } from './i18n';
+import { DEFAULT_MODEL, RawModel, resolveReasoning } from './models';
 
 export interface SendMessageOptions {
   systemMessage?: string;
@@ -9,27 +10,25 @@ export interface SendMessageOptions {
   abortSignal?: AbortSignal;
 }
 
-/** 是否为 o 系列推理模型（o1 / o3 / o3-mini / o4-mini ...） */
-export function isReasoningModel(model: string): boolean {
-  return /^o\d/i.test(model);
+/** 按当前设置创建客户端：对话请求和获取模型列表使用同一套 API 地址、Key 和组织 ID */
+export function createOpenAIClient(): OpenAI {
+  return new OpenAI({
+    apiKey: configManager.apiKey,
+    baseURL: configManager.apiBaseUrl || undefined,
+    organization: configManager.organization || undefined,
+  });
 }
 
-/**
- * 第一代推理模型 o1-mini / o1-preview：不支持 system 消息，也不支持 reasoning_effort。
- * 已从模型下拉列表中移除，但用户可能在旧配置或 customModel 中仍在使用，这里做兼容。
- */
-export function isLegacyReasoningModel(model: string): boolean {
-  return /^o1-(mini|preview)/i.test(model);
-}
-
-/** 把 system 消息转成 user 消息（仅作用于发送的请求，不修改保存的上下文） */
-function toLegacyReasoningMessages(
-  messages: OpenAI.Chat.ChatCompletionMessageParam[],
-): OpenAI.Chat.ChatCompletionMessageParam[] {
-  return messages.map(
-    (m): OpenAI.Chat.ChatCompletionMessageParam =>
-      m.role === 'system' ? { role: 'user', content: m.content as string } : m,
-  );
+/** 列出当前 API 地址下的模型（GET /models），最多 1000 个 */
+export async function listModels(): Promise<RawModel[]> {
+  const models: RawModel[] = [];
+  for await (const model of createOpenAIClient().models.list({ timeout: 15_000, maxRetries: 1 })) {
+    models.push(model);
+    if (models.length >= 1000) {
+      break;
+    }
+  }
+  return models;
 }
 
 export class OpenAIService {
@@ -49,7 +48,7 @@ export class OpenAIService {
     const signature = JSON.stringify([apiKey, baseURL, organization]);
 
     if (!this.client || signature !== this.clientSignature) {
-      this.client = new OpenAI({ apiKey, baseURL, organization });
+      this.client = createOpenAIClient();
       this.clientSignature = signature;
     }
     return this.client;
@@ -87,7 +86,7 @@ export class OpenAIService {
 
     try {
       // 模型与参数每次请求实时读取，配置修改后下一次请求即生效
-      const model = configManager.model || 'gpt-3.5-turbo';
+      const model = configManager.model || DEFAULT_MODEL;
 
       const createParams: OpenAI.Chat.ChatCompletionCreateParamsStreaming = {
         model,
@@ -95,20 +94,17 @@ export class OpenAIService {
         stream: true,
       };
 
-      const reasoning = isReasoningModel(model);
+      // “推理参数”为自动时按模型名判断，也可以在设置页强制指定
+      const reasoning = resolveReasoning(model, configManager.reasoningMode);
       if (reasoning) {
-        // o 系列推理模型：不支持 max_tokens 和自定义 temperature，
+        // 推理模型（GPT-5 及之后、o 系列）：不支持 max_tokens 和自定义 temperature，
         // 需使用 max_completion_tokens（包含隐藏推理 token，单独配置更大的上限）
         // eslint-disable-next-line @typescript-eslint/naming-convention
         createParams.max_completion_tokens = configManager.reasoningMaxTokens;
-        if (isLegacyReasoningModel(model)) {
-          createParams.messages = toLegacyReasoningMessages(this.messages);
-        } else {
-          // eslint-disable-next-line @typescript-eslint/naming-convention
-          createParams.reasoning_effort = configManager.reasoningEffort;
-        }
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        createParams.reasoning_effort = configManager.reasoningEffort;
       } else {
-        // 普通模型继续使用 max_tokens，兼容各类 OpenAI 兼容接口（自定义 apiBaseUrl）
+        // 非推理模型（如自定义模型名里填写的兼容接口模型）继续使用 max_tokens 和 temperature
         // eslint-disable-next-line @typescript-eslint/naming-convention
         createParams.max_tokens = configManager.maxTokens;
         createParams.temperature = configManager.temperature;

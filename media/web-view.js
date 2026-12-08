@@ -73,6 +73,10 @@ window.onload = function () {
         if (chatgpt.model) {
           dom.modelName.textContent = chatgpt.model;
         }
+        if (chatgpt.contextWindow) {
+          maxContextTokens = chatgpt.contextWindow;
+          updateTokenBar();
+        }
         break;
       case 'current-file-data':
         handleCurrentFileData(messageOption);
@@ -433,7 +437,8 @@ window.onload = function () {
   };
 
   // --- Token 估算进度条 ---
-  const MAX_CONTEXT_TOKENS = 128000; // 粗略按 GPT-4o 上下文估算
+  // 当前模型的上下文窗口，由扩展端随模型信息推送；收到之前按 128K 估算
+  let maxContextTokens = 128000;
   const updateTokenBar = () => {
     const text = dom.questionInput.value;
     // 用户当前输入 + 附加文件（用于决定是否显示标签）
@@ -448,7 +453,7 @@ window.onload = function () {
 
     const totalChars = userChars + historyChars;
     const estimatedTokens = Math.ceil(totalChars / 4);
-    const pct = Math.min((estimatedTokens / MAX_CONTEXT_TOKENS) * 100, 100);
+    const pct = Math.min((estimatedTokens / maxContextTokens) * 100, 100);
 
     // 进度条始终反映总 context 占用
     dom.tokenBar.style.width = pct > 0 ? `${Math.max(pct, 0.5)}%` : '0%';

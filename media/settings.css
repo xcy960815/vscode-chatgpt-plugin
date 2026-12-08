@@ -1,0 +1,369 @@
+:root {
+  --border: var(--vscode-widget-border, rgba(128, 128, 128, 0.25));
+  --card-bg: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+  --muted: var(--vscode-descriptionForeground);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+}
+
+.hidden {
+  display: none !important;
+}
+
+.settings-layout {
+  display: flex;
+  height: 100vh;
+}
+
+/* ---------------- 左侧导航 ---------------- */
+.settings-nav {
+  width: 220px;
+  flex-shrink: 0;
+  padding: 16px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--vscode-sideBar-background, transparent);
+}
+
+.nav-heading {
+  padding: 4px 12px 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.nav-item {
+  display: block;
+  width: 100%;
+  margin: 1px 0;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.nav-item.active {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+/* ---------------- 右侧内容 ---------------- */
+.settings-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 32px 40px 48px;
+}
+
+.settings-content > * {
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.page-header h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.page-description {
+  margin: 0 0 24px;
+  color: var(--muted);
+}
+
+.group {
+  margin-bottom: 24px;
+}
+
+.group h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-bg);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 12px 16px;
+}
+
+.card > * + *,
+.widget > .row + .row {
+  border-top: 1px solid var(--border);
+}
+
+.row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-description {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.row-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--vscode-errorForeground);
+}
+
+.row-error:empty {
+  display: none;
+}
+
+.row-control {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.row.stacked .row-control {
+  width: 100%;
+}
+
+/* ---------------- 控件 ---------------- */
+input[type='text'],
+input[type='number'],
+select,
+textarea {
+  padding: 4px 6px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 2px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  font: inherit;
+}
+
+input[type='text'] {
+  width: 280px;
+}
+
+input[type='number'] {
+  width: 120px;
+}
+
+select {
+  min-width: 180px;
+  border-color: var(--vscode-dropdown-border, var(--border));
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+}
+
+textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  font-family: var(--vscode-editor-font-family);
+}
+
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.row.invalid input,
+.row.invalid textarea {
+  border-color: var(--vscode-inputValidation-errorBorder);
+}
+
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--vscode-input-background);
+  box-shadow: inset 0 0 0 1px var(--border);
+  cursor: pointer;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--vscode-foreground);
+  opacity: 0.6;
+  transition: transform 0.15s;
+}
+
+.switch[aria-checked='true'] {
+  background: var(--vscode-button-background);
+  box-shadow: none;
+}
+
+.switch[aria-checked='true']::after {
+  transform: translateX(16px);
+  background: var(--vscode-button-foreground);
+  opacity: 1;
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider input {
+  width: 160px;
+  accent-color: var(--vscode-button-background);
+}
+
+.slider output {
+  min-width: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.button {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 2px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  font: inherit;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+.button.secondary {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+
+.button.secondary:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-button:hover,
+a:hover {
+  text-decoration: underline;
+}
+
+a {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+}
+
+.status {
+  font-family: var(--vscode-editor-font-family);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* ---------------- 窄窗口：导航改为顶部横排 ---------------- */
+@media (max-width: 640px) {
+  .settings-layout {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    display: flex;
+    flex-wrap: wrap;
+    width: auto;
+    padding: 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .nav-heading {
+    display: none;
+  }
+
+  .nav-item {
+    width: auto;
+  }
+
+  .settings-content {
+    padding: 20px 16px;
+  }
+
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  input[type='text'] {
+    width: 100%;
+  }
+}
+
+.combobox input {
+  width: 280px;
+}

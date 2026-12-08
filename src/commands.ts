@@ -4,29 +4,14 @@ import ChatgptViewProvider from './chatgpt-view-provider';
 import { configManager } from './config';
 import { DiffApplyManager } from './diff-apply';
 import { i18n } from './i18n';
+import { BUILTIN_PROMPT_COMMANDS, CUSTOM_PROMPT_COMMANDS, isCategoryId } from './settings/schema';
+import { SettingsPanel } from './settings/settings-panel';
 
 /** 右键菜单命令，对应 package.json 中 `${command}-enabled` 的上下文开关 */
-const menuCommands = [
-  'addTests',
-  'findBugs',
-  'optimize',
-  'explain',
-  'addComments',
-  'completeCode',
-  'adhoc',
-  'customPrompt1',
-  'customPrompt2',
-];
+const menuCommands = [...BUILTIN_PROMPT_COMMANDS, 'adhoc', ...CUSTOM_PROMPT_COMMANDS];
 
-/** 直接使用配置中 promptPrefix 的内置命令 */
-const builtinPromptCommands = [
-  'addTests',
-  'findBugs',
-  'optimize',
-  'explain',
-  'addComments',
-  'completeCode',
-];
+/** 直接使用设置中 Prompt 的内置命令 */
+const builtinPromptCommands = BUILTIN_PROMPT_COMMANDS;
 
 /** 首次使用时让用户输入 Prompt 并保存的自定义命令：[命令名, 输入框文案的 i18n 前缀] */
 const customPromptCommands: [string, string][] = [
@@ -73,12 +58,18 @@ export function registerCommands(
   context: vscode.ExtensionContext,
   chatGptViewProvider: ChatgptViewProvider,
   diffManager: DiffApplyManager,
+  settingsPanel: SettingsPanel,
 ) {
   const sendWithSelection = (prompt: string, command: string, selection: SelectionContext) => {
     chatGptViewProvider.sendApiRequest(prompt, { command, ...selection });
   };
 
   context.subscriptions.push(
+    // 打开插件自己的设置页；可传入分类 id 直接定位（如 'account'、'contextMenu'）
+    vscode.commands.registerCommand('vscode-chatgpt.openSettings', (category?: unknown) =>
+      settingsPanel.show(isCategoryId(category) ? category : undefined),
+    ),
+
     // Apply Diff 的“接受 / 放弃”（Diff 编辑器标题栏按钮，也可从命令面板调用）
     vscode.commands.registerCommand('vscode-chatgpt.acceptDiff', (uri?: vscode.Uri) =>
       diffManager.accept(uri),

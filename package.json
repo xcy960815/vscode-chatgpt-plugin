@@ -45,6 +45,13 @@
           "when": "resourceScheme =~ /^chatgpt-diff-/"
         }
       ],
+      "view/title": [
+        {
+          "command": "vscode-chatgpt.openSettings",
+          "when": "view == vscode-chatgpt-plugin.view",
+          "group": "navigation@9"
+        }
+      ],
       "commandPalette": [
         {
           "command": "vscode-chatgpt.acceptDiff",
@@ -184,6 +191,11 @@
         "command": "vscode-chatgpt.rejectDiff",
         "title": "%vscode-chatgpt.rejectDiff.title%",
         "icon": "$(discard)"
+      },
+      {
+        "command": "vscode-chatgpt.openSettings",
+        "title": "%vscode-chatgpt.openSettings.title%",
+        "icon": "$(gear)"
       }
     ],
     "viewsContainers": {
@@ -200,207 +212,10 @@
         {
           "type": "webview",
           "id": "vscode-chatgpt-plugin.view",
-          "name": "%vscode-chatgpt-plugin-view-container.name%"
+          "name": "%vscode-chatgpt-plugin-view-container.name%",
+          "icon": "images/openai-logo.svg"
         }
       ]
-    },
-    "configuration": {
-      "title": "%chatgpt-config.title%",
-      "type": "object",
-      "properties": {
-        "chatgpt.gpt.apiKey": {
-          "type": "string",
-          "markdownDescription": "%chatgpt.gpt.apiKey.markdownDescription%",
-          "order": 1
-        },
-        "chatgpt.gpt.apiBaseUrl": {
-          "type": "string",
-          "default": "https://api.openai.com",
-          "markdownDescription": "%chatgpt.gpt.apiBaseUrl.markdownDescription%",
-          "order": 2
-        },
-        "chatgpt.gpt.model": {
-          "type": "string",
-          "enum": [
-            "gpt-4o",
-            "gpt-4o-mini",
-            "gpt-4o-2024-11-20",
-            "o4-mini",
-            "o3",
-            "o3-mini",
-            "o1",
-            "gpt-4-turbo",
-            "gpt-4",
-            "gpt-3.5-turbo"
-          ],
-          "default": "gpt-4o-mini",
-          "markdownDescription": "%chatgpt.gpt.model.markdownDescription%",
-          "order": 3
-        },
-        "chatgpt.gpt.customModel": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%chatgpt.gpt.customModel.markdownDescription%",
-          "order": 4
-        },
-        "chatgpt.gpt.reasoningEffort": {
-          "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "default": "medium",
-          "markdownDescription": "%chatgpt.gpt.reasoningEffort.markdownDescription%",
-          "order": 5
-        },
-        "chatgpt.gpt.organization": {
-          "type": "string",
-          "markdownDescription": "%chatgpt.gpt.organization.markdownDescription%",
-          "order": 6
-        },
-        "chatgpt.gpt.maxTokens": {
-          "type": "number",
-          "default": 4096,
-          "minimum": 1,
-          "markdownDescription": "%chatgpt.gpt.maxTokens.markdownDescription%",
-          "order": 7
-        },
-        "chatgpt.gpt.reasoningMaxTokens": {
-          "type": "number",
-          "default": 16384,
-          "minimum": 1,
-          "markdownDescription": "%chatgpt.gpt.reasoningMaxTokens.markdownDescription%",
-          "order": 7
-        },
-        "chatgpt.gpt.temperature": {
-          "type": "number",
-          "default": 0.2,
-          "minimum": 0,
-          "maximum": 2,
-          "markdownDescription": "%chatgpt.gpt.temperature.markdownDescription%",
-          "order": 8
-        },
-        "chatgpt.gpt.systemMessage": {
-          "type": "string",
-          "default": "%chatgpt.gpt.systemMessage%",
-          "order": 9
-        },
-        "chatgpt.response.subscribeToResponse": {
-          "type": "boolean",
-          "default": false,
-          "description": "%chatgpt.response.subscribeToResponse.description%",
-          "order": 10
-        },
-        "chatgpt.response.autoScroll": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.response.autoScroll.description%",
-          "order": 11
-        },
-        "chatgpt.promptPrefix.addTests": {
-          "type": "string",
-          "default": "%chatgpt.promptPrefix.addTests.default%",
-          "description": "%chatgpt.promptPrefix.addTests.description%",
-          "order": 12
-        },
-        "chatgpt.promptPrefix.addTests-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.addTests-enabled.description%",
-          "order": 13
-        },
-        "chatgpt.promptPrefix.findBugs": {
-          "type": "string",
-          "default": "%chatgpt.promptPrefix.findBugs.default%",
-          "description": "%chatgpt.promptPrefix.findBugs.description%",
-          "order": 14
-        },
-        "chatgpt.promptPrefix.findBugs-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.findBugs-enabled.description%",
-          "order": 15
-        },
-        "chatgpt.promptPrefix.optimize": {
-          "type": "string",
-          "default": "%chatgpt.promptPrefix.optimize.default%",
-          "description": "%chatgpt.promptPrefix.optimize.description%",
-          "order": 16
-        },
-        "chatgpt.promptPrefix.optimize-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.optimize-enabled.description%",
-          "order": 17
-        },
-        "chatgpt.promptPrefix.explain": {
-          "type": "string",
-          "default": "%chatgpt.promptPrefix.explain.default%",
-          "description": "%chatgpt.promptPrefix.explain.description%",
-          "order": 18
-        },
-        "chatgpt.promptPrefix.explain-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.explain-enabled.description%",
-          "order": 19
-        },
-        "chatgpt.promptPrefix.addComments": {
-          "type": "string",
-          "default": "%chatgpt.promptPrefix.addComments.default%",
-          "description": "%chatgpt.promptPrefix.addComments.description%",
-          "order": 20
-        },
-        "chatgpt.promptPrefix.addComments-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.addComments-enabled.description%",
-          "order": 21
-        },
-        "chatgpt.promptPrefix.completeCode": {
-          "type": "string",
-          "default": "%chatgpt.promptPrefix.completeCode.default%",
-          "description": "%chatgpt.promptPrefix.completeCode.description%",
-          "order": 22
-        },
-        "chatgpt.promptPrefix.completeCode-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.completeCode-enabled.description%",
-          "order": 23
-        },
-        "chatgpt.promptPrefix.customPrompt1": {
-          "type": "string",
-          "default": "",
-          "description": "%chatgpt.promptPrefix.customPrompt1.description%",
-          "order": 24
-        },
-        "chatgpt.promptPrefix.customPrompt1-enabled": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "%chatgpt.promptPrefix.customPrompt1-enabled.markdownDescription%",
-          "order": 25
-        },
-        "chatgpt.promptPrefix.customPrompt2": {
-          "type": "string",
-          "default": "",
-          "description": "%chatgpt.promptPrefix.customPrompt2.description%",
-          "order": 26
-        },
-        "chatgpt.promptPrefix.customPrompt2-enabled": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "%chatgpt.promptPrefix.customPrompt2-enabled.markdownDescription%",
-          "order": 27
-        },
-        "chatgpt.promptPrefix.adhoc-enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "%chatgpt.promptPrefix.adhoc-enabled.description%",
-          "order": 28
-        }
-      }
     }
   },
   "scripts": {

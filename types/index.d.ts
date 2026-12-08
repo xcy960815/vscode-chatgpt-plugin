@@ -46,8 +46,8 @@ declare interface HistoryMessage {
 declare interface WebviewMessageOptions {
   type: WebviewMessageOptionType;
   code?: string;
-  /** set-chatgpt-config 时为 { model }，其余消息为字符串 */
-  value?: string | { model?: string };
+  /** set-chatgpt-config 时为 { model, contextWindow }，其余消息为字符串 */
+  value?: string | { model?: string; contextWindow?: number };
   showConversations?: boolean;
   inProgress?: boolean;
   done?: boolean;

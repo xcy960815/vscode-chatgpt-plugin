@@ -8,7 +8,9 @@ import { ConversationStore } from './conversation-store';
 import { mergeAiIntoDocument } from './code-merge';
 import { DiffApplyManager } from './diff-apply';
 import { i18n } from './i18n';
+import { DEFAULT_MODEL, getContextWindow } from './models';
 import { PendingMessageQueue } from './pending-message-queue';
+import { buildCsp } from './webview-security';
 import { buildQuestion, hasUnclosedCodeFence } from './prompt-builder';
 // import { OnDidReceiveMessageOptions, SendApiRequestOption, WebviewMessageOptions } from './types';
 
@@ -68,19 +70,13 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
           this.currentConversationId = '';
           break;
         case 'open-settings':
-          vscode.commands.executeCommand(
-            'workbench.action.openSettings',
-            '@ext:xcy960815.vscode-chatgpt-plugin chatgpt.',
-          );
+          vscode.commands.executeCommand('vscode-chatgpt.openSettings');
           break;
         case 'update-key':
           this.showUpdateApiKeyInput();
           break;
         case 'open-prompt-settings':
-          vscode.commands.executeCommand(
-            'workbench.action.openSettings',
-            '@ext:xcy960815.vscode-chatgpt-plugin promptPrefix',
-          );
+          vscode.commands.executeCommand('vscode-chatgpt.openSettings', 'contextMenu');
           break;
         case 'stop-generating':
           this.stopGenerating();
@@ -317,7 +313,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
         return false;
       }
     } else if (choice === noApiKeyChoose2) {
-      vscode.commands.executeCommand('workbench.action.openSettings', 'chatgpt.gpt.apiKey');
+      vscode.commands.executeCommand('vscode-chatgpt.openSettings', 'account');
       return false;
     } else {
       return false;
@@ -327,12 +323,13 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
   private async showNoApiKeyInput(apikey?: string): Promise<string> {
     const noApiKeyInputTitle = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.title');
     const noApiKeyInputPrompt = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.prompt');
-    const noApiKeyInputPlaceHolder = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.placeHolder');
+    const noApiKeyInputPlaceHolder = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.placeholder');
     apikey = apikey || '';
     const newApiKey = await vscode.window.showInputBox({
       title: noApiKeyInputTitle,
       prompt: noApiKeyInputPrompt,
       ignoreFocusOut: true,
+      password: true,
       value: apikey,
       placeHolder: noApiKeyInputPlaceHolder,
     });
@@ -343,12 +340,13 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     const updateApiKeyInputTitle = i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.title');
     const updateApiKeyInputPrompt = i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.prompt');
     const updateApiKeyInputPlaceHolder = i18n.t(
-      'chatgpt.pageMessage.updateApiKey.inputBox.placeHolder',
+      'chatgpt.pageMessage.updateApiKey.inputBox.placeholder',
     );
     const newApiKey = await vscode.window.showInputBox({
       title: updateApiKeyInputTitle,
       prompt: updateApiKeyInputPrompt,
       ignoreFocusOut: true,
+      password: true,
       value: configManager.apiKey,
       placeHolder: updateApiKeyInputPlaceHolder,
     });
@@ -504,10 +502,11 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     this.sendHistoryList();
   }
 
-  /** 同步面板底部显示的模型名称 */
+  /** 同步面板底部显示的模型名称，以及 Token 进度条按哪个上下文窗口估算 */
   public sendModelInfo(): void {
+    const model = configManager.model || DEFAULT_MODEL;
     this.sendMessageToWebview(
-      { type: 'set-chatgpt-config', value: { model: configManager.model || 'gpt-3.5-turbo' } },
+      { type: 'set-chatgpt-config', value: { model, contextWindow: getContextWindow(model) } },
       true,
     );
   }
@@ -522,6 +521,24 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       updatedAt: c.updatedAt,
     }));
     this.sendMessageToWebview({ type: 'load-history', history });
+  }
+
+  /** 已保存的历史对话数量（设置页显示） */
+  public getHistoryCount(): number {
+    return this.conversationStore.getAll().length;
+  }
+
+  /** 清空全部历史（设置页调用）。当前对话一并清掉，避免下一次提问把它重新存回历史 */
+  public async clearAllHistory(): Promise<void> {
+    if (this.inProgress) {
+      this.stopGenerating();
+    }
+    // 先清空当前对话 id，再清空存储：被中断的请求随后保存时会因为没有对话 id 而跳过
+    this.currentConversationId = '';
+    this.openaiService?.clearSession();
+    await this.conversationStore.clearAll();
+    this.sendMessageToWebview({ type: 'clear-conversation' }, true);
+    this.sendHistoryList();
   }
 
   /** 加载指定历史对话 */
@@ -619,15 +636,8 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     script = script.replace(reg, (_match, matchedValue) => {
       return i18n.t(matchedValue);
     });
-    // 内容安全策略：禁止内联脚本/事件处理器和外部资源，只允许扩展目录下的资源与带 nonce 的主脚本
-    const csp = [
-      "default-src 'none'",
-      `img-src ${cspSource} https: data:`,
-      `style-src ${cspSource} 'unsafe-inline'`,
-      `font-src ${cspSource}`,
-      `script-src ${cspSource} 'nonce-${nonce}'`,
-    ].join('; ');
-    html = html.replace('__CSP__', csp);
+    // 内容安全策略与设置页共用（见 webview-security.ts）
+    html = html.replace('__CSP__', buildCsp(cspSource, nonce));
     // 使用函数形式替换，避免脚本中的 `$&`、`$'` 等被当作替换模式
     html = html.replace(
       /<script nonce="nonce">(.*)<\/script>/,
