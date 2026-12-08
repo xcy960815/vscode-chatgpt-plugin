@@ -72,9 +72,6 @@ declare const OnDidReceiveMessageOptionsTypeEnums: {
   InsertCode: 'insert-code';
   OpenNewTab: 'open-newtab';
   ClearConversation: 'clear-conversation';
-  UpdateKey: 'update-key';
-  OpenSettings: 'open-settings';
-  OpenPromptSettings: 'open-prompt-settings';
   ShowConversations: 'show-conversations';
   ShowConversation: 'show-conversation';
   StopGenerating: 'stop-generating';

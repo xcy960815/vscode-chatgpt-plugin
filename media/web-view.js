@@ -484,9 +484,6 @@ window.onload = function () {
     'toggle-more': () => {
       dom.chatButtonWrapper?.classList.toggle('hidden');
     },
-    'open-settings': () => postMessageToVscode({ type: 'open-settings' }),
-    'open-prompt-settings': () => postMessageToVscode({ type: 'open-prompt-settings' }),
-    'update-key': () => postMessageToVscode({ type: 'update-key' }),
     'clear-conversation': () => handleClearConversation(),
     'export-conversation': () => handleExportConversation(),
     'stop-generating': () => postMessageToVscode({ type: 'stop-generating' }),

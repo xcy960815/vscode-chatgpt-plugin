@@ -31,7 +31,6 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
 
   constructor(private context: vscode.ExtensionContext, private diffManager: DiffApplyManager) {
     this.conversationStore = new ConversationStore(context);
-    this.initConfig();
   }
 
   private webviewViewOnDidReceiveMessage(webviewView: vscode.WebviewView): void {
@@ -68,15 +67,6 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
         case 'clear-conversation':
           this.openaiService?.clearSession();
           this.currentConversationId = '';
-          break;
-        case 'open-settings':
-          vscode.commands.executeCommand('vscode-chatgpt.openSettings');
-          break;
-        case 'update-key':
-          this.showUpdateApiKeyInput();
-          break;
-        case 'open-prompt-settings':
-          vscode.commands.executeCommand('vscode-chatgpt.openSettings', 'contextMenu');
           break;
         case 'stop-generating':
           this.stopGenerating();
@@ -276,83 +266,26 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
    * apiKey / apiBaseUrl / organization 的变化由 OpenAIService 内部检测并重建客户端，
    * 从而保留当前对话上下文，避免保存时覆盖历史记录。
    */
-  public async initConfig(): Promise<boolean> {
-    const hasApiKey = await this.checkAPIExistence();
-    if (!hasApiKey) {
-      return false;
-    }
+  /**
+   * 确保 OpenAIService 已创建。apiKey / apiBaseUrl / organization 的变化由 OpenAIService
+   * 内部检测并重建客户端，从而保留当前对话上下文。API Key 是否存在只在发送请求时检查
+   */
+  private ensureService(): OpenAIService {
     if (!this.openaiService) {
       this.openaiService = new OpenAIService();
     }
-    return true;
+    return this.openaiService;
   }
 
-  private async checkAPIExistence(): Promise<boolean> {
-    if (!configManager.apiKey) {
-      return await this.promptApiKey();
-    } else {
-      return true;
-    }
-  }
-
-  private async promptApiKey(): Promise<boolean> {
-    const noApiKeyMessage = i18n.t('chatgpt.pageMessage.noApiKey.message');
-    const noApiKeyChoose1 = i18n.t('chatgpt.pageMessage.noApiKey.choose1');
-    const noApiKeyChoose2 = i18n.t('chatgpt.pageMessage.noApiKey.choose2');
-    const choice = await vscode.window.showErrorMessage(
-      noApiKeyMessage,
-      noApiKeyChoose1,
-      noApiKeyChoose2,
-    );
-    if (choice === noApiKeyChoose1) {
-      const apiKeyValue = await this.showNoApiKeyInput();
-      if (apiKeyValue?.trim()) {
-        await configManager.setApiKey(apiKeyValue.trim());
-        return true;
-      } else {
-        return false;
-      }
-    } else if (choice === noApiKeyChoose2) {
-      vscode.commands.executeCommand('vscode-chatgpt.openSettings', 'account');
-      return false;
-    } else {
-      return false;
-    }
-  }
-
-  private async showNoApiKeyInput(apikey?: string): Promise<string> {
-    const noApiKeyInputTitle = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.title');
-    const noApiKeyInputPrompt = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.prompt');
-    const noApiKeyInputPlaceHolder = i18n.t('chatgpt.pageMessage.noApiKey.inputBox.placeholder');
-    apikey = apikey || '';
-    const newApiKey = await vscode.window.showInputBox({
-      title: noApiKeyInputTitle,
-      prompt: noApiKeyInputPrompt,
-      ignoreFocusOut: true,
-      password: true,
-      value: apikey,
-      placeHolder: noApiKeyInputPlaceHolder,
+  /** 没有 API Key：不弹框，在聊天面板显示提示，并打开设置页的「账号与 API」 */
+  private async handleMissingApiKey(): Promise<void> {
+    await this.showWebview();
+    this.sendMessageToWebview({
+      type: 'add-error',
+      value: i18n.t('chatgpt.pageMessage.noApiKey.message'),
+      autoScroll: configManager.autoScroll,
     });
-    return newApiKey || '';
-  }
-
-  private async showUpdateApiKeyInput(): Promise<void> {
-    const updateApiKeyInputTitle = i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.title');
-    const updateApiKeyInputPrompt = i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.prompt');
-    const updateApiKeyInputPlaceHolder = i18n.t(
-      'chatgpt.pageMessage.updateApiKey.inputBox.placeholder',
-    );
-    const newApiKey = await vscode.window.showInputBox({
-      title: updateApiKeyInputTitle,
-      prompt: updateApiKeyInputPrompt,
-      ignoreFocusOut: true,
-      password: true,
-      value: configManager.apiKey,
-      placeHolder: updateApiKeyInputPlaceHolder,
-    });
-    if (newApiKey?.trim()) {
-      await configManager.setApiKey(newApiKey.trim());
-    }
+    await vscode.commands.executeCommand('vscode-chatgpt.openSettings', 'account');
   }
 
   public async showWebview(): Promise<void> {
@@ -415,9 +348,11 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     this.questionCount++;
     this.currentMessageId = this.getRandomId();
 
-    if (!(await this.initConfig())) {
+    if (!configManager.apiKey) {
+      await this.handleMissingApiKey();
       return;
     }
+    this.ensureService();
     this.response = '';
 
     const question = buildQuestion(prompt, option.code, option.language, option.fileName);
@@ -548,10 +483,8 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    // 重建 OpenAI service 并加载上下文
-    if (!(await this.initConfig())) {
-      return;
-    }
+    // 查看历史不需要 API Key，发送新消息时才检查
+    this.ensureService();
     this.openaiService?.clearSession();
     this.openaiService?.loadConversation(conversation.messages, configManager.systemMessage);
     this.currentConversationId = id;

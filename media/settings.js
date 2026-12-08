@@ -11,6 +11,17 @@
   const controls = new Map();
   /** 自定义组件所在的卡片：widget → card */
   const widgetCards = new Map();
+  /** 组件上次渲染时依赖的数据；数据没变就不重新渲染，避免清掉正在输入的 API Key */
+  const widgetSignatures = new Map();
+  const widgetData = {
+    apiKey: (ex) => [ex.hasApiKey, ex.apiKeyMasked],
+    models: (ex) => ex.models,
+    history: (ex) => [ex.historyCount, ex.historyLimit],
+    about: (ex) => [ex.version, ex.vscodeVersion],
+  };
+  const signatureOf = (widget) => JSON.stringify(widgetData[widget](model.extras));
+  /** 当前页面上 API Key 组件的元素，用来显示保存结果 */
+  let apiKeyUi = null;
   /** 当前页面上的模型下拉框：{ item, datalist } */
   const comboLists = [];
 
@@ -77,6 +88,8 @@
   function renderContent() {
     controls.clear();
     widgetCards.clear();
+    widgetSignatures.clear();
+    apiKeyUi = null;
     comboLists.length = 0;
     const category = model.categories.find((c) => c.id === current);
     content.replaceChildren(
@@ -91,6 +104,7 @@
             // 组件放在单独的容器里，刷新时只替换它，不影响同一张卡片里的设置项
             const holder = el('div', { className: 'widget' }, widgets[item.widget]());
             widgetCards.set(item.widget, holder);
+            widgetSignatures.set(item.widget, signatureOf(item.widget));
             card.append(holder);
           } else {
             card.append(renderSetting(item));
@@ -338,14 +352,79 @@
     },
     apiKey: () => {
       const ex = model.extras;
+      const input = el('input', {
+        type: 'password',
+        className: 'apikey-input',
+        autocomplete: 'off',
+        spellcheck: 'false',
+        'aria-label': s('apiKey.label'),
+        placeholder: ex.hasApiKey ? s('apiKey.placeholderReplace') : s('apiKey.placeholder'),
+      });
+      const error = el('div', { className: 'row-error', role: 'alert' });
+      const save = el('button', {
+        type: 'button',
+        className: 'button',
+        text: ex.hasApiKey ? s('apiKey.update') : s('apiKey.save'),
+      });
+      const submit = () => {
+        const value = input.value.trim();
+        if (!value) {
+          error.textContent = s('apiKey.empty');
+          return;
+        }
+        error.textContent = '';
+        save.disabled = true;
+        vscode.postMessage({ type: 'apikey-set', value });
+      };
+      save.addEventListener('click', submit);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          submit();
+        }
+      });
+      const toggle = el('button', {
+        type: 'button',
+        className: 'link-button',
+        text: s('apiKey.show'),
+        onclick: () => {
+          const show = input.type === 'password';
+          input.type = show ? 'text' : 'password';
+          toggle.textContent = show ? s('apiKey.hide') : s('apiKey.show');
+        },
+      });
+      // 清除不弹框：第一次点击变成“确认清除？”，3 秒内再点一次才清除
+      const clear =
+        ex.hasApiKey &&
+        el('button', {
+          type: 'button',
+          className: 'button secondary',
+          text: s('apiKey.clear'),
+          onclick: () => {
+            if (clear.dataset.confirm) {
+              vscode.postMessage({ type: 'apikey-clear' });
+              return;
+            }
+            clear.dataset.confirm = '1';
+            clear.textContent = s('apiKey.clearConfirm');
+            setTimeout(() => {
+              delete clear.dataset.confirm;
+              clear.textContent = s('apiKey.clear');
+            }, 3000);
+          },
+        });
+      apiKeyUi = { error, save };
       return [
-        textRow(s('apiKey.label'), s('apiKey.description'), [
+        textRow(
+          s('apiKey.label'),
+          s('apiKey.description'),
           el('span', {
             className: 'status' + (ex.hasApiKey ? '' : ' muted'),
             text: ex.hasApiKey ? ex.apiKeyMasked : s('apiKey.notSet'),
           }),
-          button(ex.hasApiKey ? s('apiKey.update') : s('apiKey.set'), 'apikey-set'),
-          ex.hasApiKey && button(s('apiKey.clear'), 'apikey-clear', true),
+        ),
+        el('div', { className: 'row stacked' }, [
+          el('div', { className: 'row-control' }, [input, toggle, save, clear]),
+          error,
         ]),
       ];
     },
@@ -376,7 +455,11 @@
 
   function refreshWidgets() {
     for (const [widget, card] of widgetCards) {
-      card.replaceChildren(...widgets[widget]());
+      const signature = signatureOf(widget);
+      if (widgetSignatures.get(widget) !== signature) {
+        widgetSignatures.set(widget, signature);
+        card.replaceChildren(...widgets[widget]());
+      }
     }
   }
 
@@ -416,6 +499,13 @@
         model.extras = m.extras;
         refreshWidgets();
         refreshComboboxes();
+        break;
+      case 'apikey-result':
+        // 保存成功时组件会随新的掩码重新渲染；失败时在输入框下方显示原因
+        if (apiKeyUi) {
+          apiKeyUi.error.textContent = m.error || '';
+          apiKeyUi.save.disabled = false;
+        }
         break;
       case 'settings-navigate':
         navigate(m.category);

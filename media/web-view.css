@@ -85,24 +85,6 @@ body {
   background-color: var(--color-input-bg);
 }
 
-.welcome-footer {
-  font-size: 0.85em;
-  opacity: 0.6;
-}
-
-.welcome-footer a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.welcome-footer a:hover {
-  text-decoration: underline;
-}
-
-.welcome-footer .divider {
-  margin: 0 8px;
-}
-
 /* 聊天列表 */
 .chat-list {
   flex: 1;

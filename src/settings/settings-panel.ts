@@ -118,12 +118,11 @@ export class SettingsPanel implements vscode.Disposable {
         }
         break;
       case 'apikey-set':
-        await this.promptApiKey();
+        await this.saveApiKey(message.value);
         break;
       case 'apikey-clear':
-        await this.confirmThen('chatgpt.settings.apiKey.clearConfirm', () =>
-          configManager.clearApiKey(),
-        );
+        // 页面上已经做了“再点一次确认清除”，这里直接清除
+        await configManager.clearApiKey();
         break;
       case 'models-refresh':
         await this.deps.catalog.refresh();
@@ -205,17 +204,26 @@ export class SettingsPanel implements vscode.Disposable {
       .replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match));
   }
 
-  /** Key 通过 VS Code 的密码输入框录入，不经过 webview */
-  private async promptApiKey(): Promise<void> {
-    const value = await vscode.window.showInputBox({
-      title: i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.title'),
-      prompt: i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.prompt'),
-      placeHolder: i18n.t('chatgpt.pageMessage.updateApiKey.inputBox.placeholder'),
-      password: true,
-      ignoreFocusOut: true,
-    });
-    if (value?.trim()) {
-      await configManager.setApiKey(value.trim());
+  /**
+   * 保存设置页输入框里填写的 Key。Key 只从页面发到扩展端、存入 SecretStorage，
+   * 不会再发回页面，页面上只显示掩码
+   */
+  private async saveApiKey(raw: unknown): Promise<void> {
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    if (!value) {
+      this.post({ type: 'apikey-result', error: i18n.t('chatgpt.settings.ui.apiKey.empty') });
+      return;
+    }
+    try {
+      await configManager.setApiKey(value);
+      this.post({ type: 'apikey-result', error: '' });
+    } catch (error: any) {
+      // 系统钥匙串不可用等情况
+      const message = String(error?.message || error);
+      this.post({
+        type: 'apikey-result',
+        error: i18n.t('chatgpt.settings.apiKey.saveFailed').replace('{error}', message),
+      });
     }
   }
 

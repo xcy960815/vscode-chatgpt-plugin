@@ -164,6 +164,7 @@ body {
 
 /* ---------------- 控件 ---------------- */
 input[type='text'],
+input[type='password'],
 input[type='number'],
 select,
 textarea {
@@ -366,4 +367,10 @@ a {
 
 .combobox input {
   width: 280px;
+}
+
+.apikey-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--vscode-editor-font-family);
 }
