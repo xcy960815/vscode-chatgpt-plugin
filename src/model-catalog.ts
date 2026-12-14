@@ -44,7 +44,7 @@ export class ModelCatalog implements vscode.Disposable {
       this.emitter,
       // Key 或组织变化后，同一地址下可用的模型可能不同：清掉缓存，由设置页重新获取
       configManager.onDidChangeApiKey(() => this.invalidate()),
-      configManager.onDidChange(({ key }) => {
+      configManager.settings.onDidChange(({ key }) => {
         if (key === 'gpt.organization') {
           this.invalidate();
         } else if (key === 'gpt.apiBaseUrl') {

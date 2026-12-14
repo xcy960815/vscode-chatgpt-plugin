@@ -3,7 +3,6 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- CSP 由扩展端在渲染时注入（__CSP__ 占位符），仅允许扩展自身资源和带 nonce 的脚本 -->
     <meta http-equiv="Content-Security-Policy" content="__CSP__" />
     <link href="./web-view.css" rel="stylesheet" />
     <link href="./code-theme.css" rel="stylesheet" />
@@ -82,8 +81,6 @@
               id="question-input"
               rows="1"
               placeholder="{{chatgpt.webview.questionInputPlaceholder}}"
-              onInput="this.parentNode.dataset.replicatedValue = this.value"
-              onBlur="this.parentNode.dataset.replicatedValue = this.value"
             ></textarea>
           </div>
 
@@ -187,6 +184,6 @@
       </svg>
     </template>
 
-    <script nonce="nonce"></script>
+    <script nonce="__NONCE__" src="./web-view.js"></script>
   </body>
 </html>

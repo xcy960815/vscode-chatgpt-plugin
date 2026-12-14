@@ -35,184 +35,135 @@ export interface SettingDef {
 import { DEFAULT_MODEL, isRetiredModel, MODEL_OPTIONS } from '../models';
 
 const ITEM = 'chatgpt.settings.item.';
-const label = (key: string) => `${ITEM}${key}.label`;
-const desc = (key: string) => `${ITEM}${key}.description`;
 
-/** 内置右键命令：直接使用设置中的 Prompt */
-export const BUILTIN_PROMPT_COMMANDS = [
+export const CUSTOM_PROMPTS = new Map([
+  ['customPrompt1', 'chatgpt.pageMessage.customCommand1'],
+  ['customPrompt2', 'chatgpt.pageMessage.customCommand2'],
+]);
+
+export const PROMPT_COMMANDS = [
   'addTests',
   'findBugs',
   'optimize',
   'explain',
   'addComments',
   'completeCode',
-];
-/** 自定义右键命令：Prompt 为空时首次使用会弹框询问 */
-export const CUSTOM_PROMPT_COMMANDS = ['customPrompt1', 'customPrompt2'];
-
-const promptSettings: SettingDef[] = [
-  ...BUILTIN_PROMPT_COMMANDS.flatMap((command): SettingDef[] => [
-    {
-      key: `promptPrefix.${command}-enabled`,
-      type: 'boolean',
-      default: true,
-      labelKey: label('promptEnabled'),
-    },
-    {
-      key: `promptPrefix.${command}`,
-      type: 'text',
-      default: '',
-      defaultI18nKey: `chatgpt.promptPrefix.${command}.default`,
-      required: true,
-      labelKey: label('prompt'),
-      descriptionKey: desc('prompt'),
-    },
-  ]),
-  ...CUSTOM_PROMPT_COMMANDS.flatMap((command): SettingDef[] => [
-    {
-      key: `promptPrefix.${command}-enabled`,
-      type: 'boolean',
-      default: false,
-      labelKey: label('promptEnabled'),
-    },
-    {
-      key: `promptPrefix.${command}`,
-      type: 'text',
-      default: '',
-      labelKey: label('prompt'),
-      descriptionKey: desc('customPrompt'),
-    },
-  ]),
-  {
-    key: 'promptPrefix.adhoc-enabled',
-    type: 'boolean',
-    default: true,
-    labelKey: label('promptEnabled'),
-    descriptionKey: desc('adhoc'),
-  },
+  ...CUSTOM_PROMPTS.keys(),
 ];
 
-export const SETTINGS: SettingDef[] = [
-  {
-    key: 'response.autoScroll',
-    type: 'boolean',
-    default: true,
-    labelKey: label('response.autoScroll'),
-    descriptionKey: desc('response.autoScroll'),
-  },
-  {
-    key: 'response.subscribeToResponse',
-    type: 'boolean',
-    default: false,
-    labelKey: label('response.subscribeToResponse'),
-    descriptionKey: desc('response.subscribeToResponse'),
-  },
-  {
-    key: 'sync.enabled',
-    type: 'boolean',
-    default: true,
-    local: true,
-    labelKey: label('sync.enabled'),
-    descriptionKey: desc('sync.enabled'),
-  },
-  {
-    key: 'gpt.apiBaseUrl',
-    type: 'string',
-    // 留空表示使用 SDK 的默认地址 https://api.openai.com/v1
-    default: '',
-    format: 'url',
-    placeholder: 'https://api.openai.com/v1',
-    labelKey: label('gpt.apiBaseUrl'),
-    descriptionKey: desc('gpt.apiBaseUrl'),
-  },
-  {
-    key: 'gpt.organization',
-    type: 'string',
-    default: '',
-    placeholder: 'org-...',
-    labelKey: label('gpt.organization'),
-    descriptionKey: desc('gpt.organization'),
-  },
-  {
-    key: 'gpt.model',
-    type: 'enum',
-    default: DEFAULT_MODEL,
-    options: MODEL_OPTIONS,
-    dynamicOptions: true,
-    labelKey: label('gpt.model'),
-    descriptionKey: desc('gpt.model'),
-  },
-  {
-    key: 'gpt.customModel',
-    type: 'string',
-    default: '',
-    labelKey: label('gpt.customModel'),
-    descriptionKey: desc('gpt.customModel'),
-  },
-  {
-    key: 'gpt.reasoningMode',
-    type: 'enum',
-    default: 'auto',
-    options: ['auto', 'on', 'off'],
-    optionLabelKeys: {
-      auto: `${ITEM}gpt.reasoningMode.option.auto`,
-      on: `${ITEM}gpt.reasoningMode.option.on`,
-      off: `${ITEM}gpt.reasoningMode.option.off`,
+function setting(
+  key: string,
+  type: SettingType,
+  defaultValue: SettingValue,
+  options: Partial<Omit<SettingDef, 'key' | 'type' | 'default'>> = {},
+): SettingDef {
+  return {
+    key,
+    type,
+    default: defaultValue,
+    labelKey: `${ITEM}${key}.label`,
+    descriptionKey: `${ITEM}${key}.description`,
+    ...options,
+  };
+}
+
+function promptSettings(command: string): SettingDef[] {
+  const key = `promptPrefix.${command}`;
+  const custom = CUSTOM_PROMPTS.has(command);
+  return [
+    {
+      key: `${key}-enabled`,
+      type: 'boolean',
+      default: !custom,
+      labelKey: `${ITEM}promptEnabled.label`,
     },
-    labelKey: label('gpt.reasoningMode'),
-    descriptionKey: desc('gpt.reasoningMode'),
-  },
-  {
-    key: 'gpt.temperature',
-    type: 'slider',
-    default: 0.2,
-    min: 0,
-    max: 2,
-    step: 0.1,
-    labelKey: label('gpt.temperature'),
-    descriptionKey: desc('gpt.temperature'),
-  },
-  {
-    key: 'gpt.maxTokens',
-    type: 'number',
-    default: 4096,
-    min: 1,
-    integer: true,
-    labelKey: label('gpt.maxTokens'),
-    descriptionKey: desc('gpt.maxTokens'),
-  },
-  {
-    key: 'gpt.reasoningEffort',
-    type: 'enum',
-    default: 'medium',
-    options: ['low', 'medium', 'high'],
-    optionLabelKeys: {
-      low: `${ITEM}gpt.reasoningEffort.option.low`,
-      medium: `${ITEM}gpt.reasoningEffort.option.medium`,
-      high: `${ITEM}gpt.reasoningEffort.option.high`,
-    },
-    labelKey: label('gpt.reasoningEffort'),
-    descriptionKey: desc('gpt.reasoningEffort'),
-  },
-  {
-    key: 'gpt.reasoningMaxTokens',
-    type: 'number',
-    default: 16384,
-    min: 1,
-    integer: true,
-    labelKey: label('gpt.reasoningMaxTokens'),
-    descriptionKey: desc('gpt.reasoningMaxTokens'),
-  },
-  {
-    key: 'gpt.systemMessage',
-    type: 'text',
-    default: '',
-    defaultI18nKey: 'chatgpt.gpt.systemMessage',
-    labelKey: label('gpt.systemMessage'),
-    descriptionKey: desc('gpt.systemMessage'),
-  },
-  ...promptSettings,
+    setting(key, 'text', '', {
+      labelKey: `${ITEM}prompt.label`,
+      descriptionKey: `${ITEM}${custom ? 'customPrompt' : 'prompt'}.description`,
+      ...(!custom && { required: true, defaultI18nKey: `chatgpt.${key}.default` }),
+    }),
+  ];
+}
+
+function choice(key: string, initial: string, options: string[]): SettingDef {
+  return setting(key, 'enum', initial, {
+    options,
+    optionLabelKeys: Object.fromEntries(
+      options.map((value) => [value, `${ITEM}${key}.option.${value}`]),
+    ),
+  });
+}
+
+type LayoutItem = SettingDef | { widget: 'apiKey' | 'models' | 'history' | 'about' };
+
+const group = (id: string, items: LayoutItem[]) => ({
+  id,
+  titleKey: `chatgpt.settings.group.${id}`,
+  items,
+});
+
+const category = <T extends string>(id: T, groups: ReturnType<typeof group>[]) => ({
+  id,
+  titleKey: `chatgpt.settings.category.${id}.title`,
+  descriptionKey: `chatgpt.settings.category.${id}.description`,
+  groups,
+});
+
+export const LAYOUT = [
+  category('general', [
+    group('response', [
+      setting('response.autoScroll', 'boolean', true),
+      setting('response.subscribeToResponse', 'boolean', false),
+    ]),
+    group('sync', [setting('sync.enabled', 'boolean', true, { local: true })]),
+  ]),
+  category('account', [
+    group('auth', [{ widget: 'apiKey' }]),
+    group('endpoint', [
+      setting('gpt.apiBaseUrl', 'string', '', {
+        format: 'url',
+        placeholder: 'https://api.openai.com/v1',
+      }),
+      setting('gpt.organization', 'string', '', { placeholder: 'org-...' }),
+    ]),
+  ]),
+  category('model', [
+    group('model', [
+      setting('gpt.model', 'enum', DEFAULT_MODEL, { options: MODEL_OPTIONS, dynamicOptions: true }),
+      { widget: 'models' },
+      setting('gpt.customModel', 'string', ''),
+      choice('gpt.reasoningMode', 'auto', ['auto', 'on', 'off']),
+    ]),
+    group('generation', [
+      setting('gpt.temperature', 'slider', 0.2, { min: 0, max: 2, step: 0.1 }),
+      setting('gpt.maxTokens', 'number', 4096, { min: 1, integer: true }),
+    ]),
+    group('reasoning', [
+      choice('gpt.reasoningEffort', 'medium', ['low', 'medium', 'high']),
+      setting('gpt.reasoningMaxTokens', 'number', 16384, { min: 1, integer: true }),
+    ]),
+  ]),
+  category('prompts', [
+    group('system', [
+      setting('gpt.systemMessage', 'text', '', { defaultI18nKey: 'chatgpt.gpt.systemMessage' }),
+    ]),
+  ]),
+  category('contextMenu', [
+    ...PROMPT_COMMANDS.map((command) => group(command, promptSettings(command))),
+    group('adhoc', [
+      setting('promptPrefix.adhoc-enabled', 'boolean', true, {
+        labelKey: `${ITEM}promptEnabled.label`,
+        descriptionKey: `${ITEM}adhoc.description`,
+      }),
+    ]),
+  ]),
+  category('history', [group('history', [{ widget: 'history' }])]),
+  category('about', [group('about', [{ widget: 'about' }])]),
 ];
+
+export const SETTINGS = LAYOUT.flatMap((c) => c.groups.flatMap((g) => g.items)).filter(
+  (item): item is SettingDef => 'key' in item,
+);
 
 const settingsByKey = new Map(SETTINGS.map((def) => [def.key, def]));
 
@@ -237,10 +188,10 @@ const fail = (error: string, params?: Record<string, number>): ValidationResult 
   params,
 });
 
-/** 校验并规范化设置值；数字允许以字符串形式传入（来自输入框） */
 /** 运行时提供的额外选项，参数为设置项的 key */
 export type DynamicOptions = (key: string) => string[];
 
+/** 校验并规范化设置值；数字允许以字符串形式传入（来自输入框） */
 export function validateSetting(
   def: SettingDef,
   raw: unknown,
@@ -253,21 +204,18 @@ export function validateSetting(
       if (typeof raw !== 'string') {
         return fail('invalid');
       }
-      const extra = def.dynamicOptions && dynamicOptions ? dynamicOptions(def.key) : [];
-      if ((def.options ?? []).includes(raw) || extra.includes(raw)) {
+      if (
+        def.options?.includes(raw) ||
+        (def.dynamicOptions && dynamicOptions?.(def.key).includes(raw))
+      ) {
         return ok(raw);
       }
       return fail(def.dynamicOptions ? 'notInModelList' : 'invalid');
     }
     case 'number':
     case 'slider': {
-      const value =
-        typeof raw === 'number'
-          ? raw
-          : typeof raw === 'string' && raw.trim() !== ''
-          ? Number(raw)
-          : NaN;
-      if (!Number.isFinite(value)) {
+      const value = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
         return fail('number');
       }
       if (def.integer && !Number.isInteger(value)) {
@@ -304,104 +252,17 @@ export function validateSetting(
   }
 }
 
-// ---------------------------------------------------------------- 页面布局
-
-export const CATEGORY_IDS = [
-  'general',
-  'account',
-  'model',
-  'prompts',
-  'contextMenu',
-  'history',
-  'about',
-] as const;
-export type CategoryId = (typeof CATEGORY_IDS)[number];
-export type WidgetId = 'apiKey' | 'models' | 'history' | 'about';
-
-export function isCategoryId(value: unknown): value is CategoryId {
-  return typeof value === 'string' && (CATEGORY_IDS as readonly string[]).includes(value);
-}
-
-export type LayoutItem = string | { widget: WidgetId };
-export interface LayoutGroup {
-  id: string;
-  titleKey: string;
-  items: LayoutItem[];
-}
-export interface LayoutCategory {
-  id: CategoryId;
-  titleKey: string;
-  descriptionKey: string;
-  groups: LayoutGroup[];
-}
-
-const category = (id: CategoryId, groups: LayoutGroup[]): LayoutCategory => ({
-  id,
-  titleKey: `chatgpt.settings.category.${id}.title`,
-  descriptionKey: `chatgpt.settings.category.${id}.description`,
-  groups,
-});
-const group = (id: string, items: LayoutItem[]): LayoutGroup => ({
-  id,
-  titleKey: `chatgpt.settings.group.${id}`,
-  items,
-});
-
-export const LAYOUT: LayoutCategory[] = [
-  category('general', [
-    group('response', ['response.autoScroll', 'response.subscribeToResponse']),
-    group('sync', ['sync.enabled']),
-  ]),
-  category('account', [
-    group('auth', [{ widget: 'apiKey' }]),
-    group('endpoint', ['gpt.apiBaseUrl', 'gpt.organization']),
-  ]),
-  category('model', [
-    group('model', ['gpt.model', { widget: 'models' }, 'gpt.customModel', 'gpt.reasoningMode']),
-    group('generation', ['gpt.temperature', 'gpt.maxTokens']),
-    group('reasoning', ['gpt.reasoningEffort', 'gpt.reasoningMaxTokens']),
-  ]),
-  category('prompts', [group('system', ['gpt.systemMessage'])]),
-  category('contextMenu', [
-    ...[...BUILTIN_PROMPT_COMMANDS, ...CUSTOM_PROMPT_COMMANDS].map((command) =>
-      group(command, [`promptPrefix.${command}-enabled`, `promptPrefix.${command}`]),
-    ),
-    group('adhoc', ['promptPrefix.adhoc-enabled']),
-  ]),
-  category('history', [group('history', [{ widget: 'history' }])]),
-  category('about', [group('about', [{ widget: 'about' }])]),
-];
-
 // ---------------------------------------------------------------- 发给设置页的视图数据
 
-export interface SettingItemView {
-  kind: 'setting';
-  key: string;
-  type: SettingType;
-  label: string;
-  description: string;
-  options?: { value: string; label: string }[];
-  min?: number;
-  max?: number;
-  step?: number;
-  placeholder?: string;
-  /** 可输入搜索的下拉框，选项由设置页按获取到的模型列表补充 */
-  combobox?: boolean;
-}
-export interface WidgetItemView {
-  kind: 'widget';
-  widget: WidgetId;
-}
-export interface CategoryView {
-  id: CategoryId;
-  title: string;
-  description: string;
-  groups: { id: string; title: string; items: (SettingItemView | WidgetItemView)[] }[];
+export type CategoryId = (typeof LAYOUT)[number]['id'];
+
+export function isCategoryId(value: unknown): value is CategoryId {
+  return LAYOUT.some((category) => category.id === value);
 }
 
-function settingView(def: SettingDef, t: Translate): SettingItemView {
+function settingView(def: SettingDef, t: Translate) {
   return {
-    kind: 'setting',
+    kind: 'setting' as const,
     key: def.key,
     type: def.type,
     label: t(def.labelKey),
@@ -418,7 +279,7 @@ function settingView(def: SettingDef, t: Translate): SettingItemView {
   };
 }
 
-export function buildSettingsView(t: Translate): CategoryView[] {
+export function buildSettingsView(t: Translate) {
   return LAYOUT.map((c) => ({
     id: c.id,
     title: t(c.titleKey),
@@ -426,16 +287,9 @@ export function buildSettingsView(t: Translate): CategoryView[] {
     groups: c.groups.map((g) => ({
       id: g.id,
       title: t(g.titleKey),
-      items: g.items.map((item): SettingItemView | WidgetItemView => {
-        if (typeof item !== 'string') {
-          return { kind: 'widget', widget: item.widget };
-        }
-        const def = getSettingDef(item);
-        if (!def) {
-          throw new Error(`Unknown setting in layout: ${item}`);
-        }
-        return settingView(def, t);
-      }),
+      items: g.items.map((item) =>
+        'widget' in item ? { kind: 'widget' as const, widget: item.widget } : settingView(item, t),
+      ),
     })),
   }));
 }

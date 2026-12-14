@@ -4,332 +4,220 @@
   const nav = document.getElementById('nav');
   const content = document.getElementById('content');
 
-  /** { categories, values, defaults, extras, strings } */
-  let model = null;
-  let current = (vscode.getState() || {}).category || 'general';
-  /** 当前页面上的设置项：key → { item, control, row, reset, error } */
   const controls = new Map();
-  /** 自定义组件所在的卡片：widget → card */
-  const widgetCards = new Map();
-  /** 组件上次渲染时依赖的数据；数据没变就不重新渲染，避免清掉正在输入的 API Key */
-  const widgetSignatures = new Map();
-  const widgetData = {
-    apiKey: (ex) => [ex.hasApiKey, ex.apiKeyMasked],
-    models: (ex) => ex.models,
-    history: (ex) => [ex.historyCount, ex.historyLimit],
-    about: (ex) => [ex.version, ex.vscodeVersion],
-  };
-  const signatureOf = (widget) => JSON.stringify(widgetData[widget](model.extras));
-  /** 当前页面上 API Key 组件的元素，用来显示保存结果 */
-  let apiKeyUi = null;
-  /** 当前页面上的模型下拉框：{ item, datalist } */
-  const comboLists = [];
-
-  const s = (key) => (model && model.strings['chatgpt.settings.ui.' + key]) || key;
+  let model;
+  const s = (key) => model.strings['chatgpt.settings.ui.' + key] || key;
   const format = (text, params) =>
     text.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
 
-  function el(tag, props, children) {
+  function el(tag, props = {}, children = []) {
     const node = document.createElement(tag);
-    for (const [k, v] of Object.entries(props || {})) {
-      if (v === undefined || v === null || v === false) {
-        continue;
-      }
-      if (k === 'className') {
-        node.className = v;
-      } else if (k === 'text') {
-        node.textContent = v;
-      } else if (k.startsWith('on')) {
-        node.addEventListener(k.slice(2), v);
-      } else {
-        node.setAttribute(k, v === true ? '' : String(v));
-      }
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined || value === false) continue;
+      if (key === 'text') node.textContent = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : value);
     }
-    for (const child of [].concat(children || [])) {
-      if (child) {
-        node.append(child);
-      }
-    }
+    node.append(...[children].flat().filter(Boolean));
     return node;
   }
 
-  const send = (key, value) => vscode.postMessage({ type: 'settings-update', key, value });
-
-  // ------------------------------------------------------------ 导航
+  const div = (name, ...children) => el('div', { class: name }, children);
+  const button = (text, onclick, style = 'button') =>
+    el('button', { type: 'button', class: style, text, onclick });
 
   function navigate(id) {
-    if (!model.categories.some((c) => c.id === id)) {
-      id = model.categories[0].id;
-    }
-    current = id;
-    vscode.setState({ category: id });
-    renderNav();
-    renderContent();
-    content.scrollTop = 0;
-  }
-
-  function renderNav() {
+    const category = model.categories.find((c) => c.id === id) || model.categories[0];
+    vscode.setState({ category: category.id });
     nav.replaceChildren(
-      el('div', { className: 'nav-heading', text: s('navHeading') }),
+      div('nav-heading', s('navHeading')),
       ...model.categories.map((c) =>
         el('button', {
           type: 'button',
-          className: 'nav-item' + (c.id === current ? ' active' : ''),
-          'aria-current': c.id === current ? 'page' : undefined,
+          class: 'nav-item' + (c === category ? ' active' : ''),
+          'aria-current': c === category ? 'page' : undefined,
           text: c.title,
           onclick: () => navigate(c.id),
         }),
       ),
     );
+    controls.clear();
+    content.replaceChildren(
+      el('header', { class: 'page-header' }, [
+        el('h1', { text: category.title }),
+        el('p', { class: 'page-description', text: category.description }),
+      ]),
+      ...category.groups.map((group) =>
+        el('section', { class: 'group' }, [
+          el('h2', { text: group.title }),
+          div('card', ...group.items.map(renderItem)),
+        ]),
+      ),
+    );
+    content.scrollTop = 0;
   }
 
-  // ------------------------------------------------------------ 内容
-
-  function renderContent() {
-    controls.clear();
-    widgetCards.clear();
-    widgetSignatures.clear();
-    apiKeyUi = null;
-    comboLists.length = 0;
-    const category = model.categories.find((c) => c.id === current);
-    content.replaceChildren(
-      el('header', { className: 'page-header' }, [
-        el('h1', { text: category.title }),
-        el('p', { className: 'page-description', text: category.description }),
-      ]),
-      ...category.groups.map((group) => {
-        const card = el('div', { className: 'card' });
-        for (const item of group.items) {
-          if (item.kind === 'widget') {
-            // 组件放在单独的容器里，刷新时只替换它，不影响同一张卡片里的设置项
-            const holder = el('div', { className: 'widget' }, widgets[item.widget]());
-            widgetCards.set(item.widget, holder);
-            widgetSignatures.set(item.widget, signatureOf(item.widget));
-            card.append(holder);
-          } else {
-            card.append(renderSetting(item));
-          }
-        }
-        return el('section', { className: 'group' }, [el('h2', { text: group.title }), card]);
-      }),
+  function row(label, description, control, error, stacked = false) {
+    return div(
+      stacked ? 'row stacked' : 'row',
+      div(
+        'row-text',
+        el('div', { class: 'row-label' }, label),
+        description && div('row-description', description),
+        error,
+      ),
+      div('row-control', control),
     );
   }
 
-  function renderSetting(item) {
-    const id = 'ctl-' + item.key.replace(/[^\w-]/g, '_');
+  function renderItem(item) {
+    const { key, widget } = item;
+    if (widget) {
+      return el('div', { class: 'widget', id: widget }, widgets[widget](model.widgets[widget]));
+    }
+    const id = 'ctl-' + key.replace(/[^a-zA-Z0-9_-]/g, '_');
     const control = createControl(item, id);
-    const reset = el('button', {
-      type: 'button',
-      className: 'link-button',
-      text: s('resetToDefault'),
-      onclick: () => vscode.postMessage({ type: 'settings-reset', key: item.key }),
+    const reset = button(
+      s('resetToDefault'),
+      () => vscode.postMessage({ type: 'settings-reset', key }),
+      'link-button',
+    );
+    const error = el('div', { class: 'row-error', role: 'alert' });
+    const label = [el('label', { for: id, text: item.label }), reset];
+    const node = row(label, item.description, control.node, error, item.type === 'text');
+    function update(value) {
+      control.set(value);
+      reset.classList.toggle('hidden', value === model.defaults[key]);
+    }
+    update(model.values[key]);
+    controls.set(key, {
+      update,
+      options: control.options,
+      validate(message = '') {
+        error.textContent = message;
+        node.classList.toggle('invalid', !!message);
+      },
     });
-    const error = el('div', { className: 'row-error', role: 'alert' });
-    const row = el('div', { className: 'row' + (item.type === 'text' ? ' stacked' : '') }, [
-      el('div', { className: 'row-text' }, [
-        el('div', { className: 'row-label' }, [el('label', { for: id, text: item.label }), reset]),
-        item.description && el('div', { className: 'row-description', text: item.description }),
-        error,
-      ]),
-      el('div', { className: 'row-control' }, control.node),
-    ]);
-    controls.set(item.key, { item, control, row, reset, error });
-    applyValue(item.key, true);
-    return row;
+    return node;
   }
 
   function createControl(item, id) {
-    switch (item.type) {
-      case 'boolean': {
-        const button = el('button', { type: 'button', className: 'switch', role: 'switch', id });
-        const set = (v) => button.setAttribute('aria-checked', String(!!v));
-        button.addEventListener('click', () => {
-          const next = button.getAttribute('aria-checked') !== 'true';
-          set(next);
-          send(item.key, next);
-        });
-        return { node: button, input: button, set };
-      }
-      case 'enum': {
-        if (item.combobox) {
-          return createCombobox(item, id);
-        }
-        const select = el(
+    const { type, key, min, max, step, placeholder } = item;
+    const send = (value) => vscode.postMessage({ type: 'settings-update', key, value });
+    if (type === 'boolean') {
+      const node = el('button', { type: 'button', class: 'switch', role: 'switch', id });
+      const set = (value) => node.setAttribute('aria-checked', value);
+      node.onclick = () => {
+        const next = node.getAttribute('aria-checked') !== 'true';
+        set(next);
+        send(next);
+      };
+      return { node, set };
+    }
+    if (item.combobox) return createCombobox(item, id, send);
+    if (type === 'slider') {
+      const input = el('input', { type: 'range', id, min, max, step });
+      const output = el('output', { for: id });
+      input.oninput = () => (output.textContent = input.value);
+      input.onchange = () => send(Number(input.value));
+      return {
+        node: div('slider', input, output),
+        set(value) {
+          input.value = value;
+          output.textContent = value;
+        },
+      };
+    }
+    const text = { id, spellcheck: 'false', placeholder };
+    let node;
+    switch (type) {
+      case 'enum':
+        node = el(
           'select',
-          { id, onchange: () => send(item.key, select.value) },
+          { id },
           item.options.map((o) => el('option', { value: o.value, text: o.label })),
         );
-        return { node: select, input: select, set: (v) => (select.value = v) };
-      }
-      case 'slider': {
-        const output = el('output', { for: id });
-        const input = el('input', {
-          type: 'range',
-          id,
-          min: item.min,
-          max: item.max,
-          step: item.step,
-          oninput: () => (output.textContent = input.value),
-          onchange: () => send(item.key, Number(input.value)),
-        });
-        const set = (v) => {
-          input.value = String(v);
-          output.textContent = String(v);
-        };
-        return { node: el('div', { className: 'slider' }, [input, output]), input, set };
-      }
-      case 'number': {
-        const input = el('input', {
-          type: 'number',
-          id,
-          min: item.min,
-          max: item.max,
-          step: item.step || 1,
-          onchange: () => send(item.key, input.value),
-        });
-        return { node: input, input, set: (v) => (input.value = String(v)) };
-      }
-      case 'text': {
-        const textarea = el('textarea', {
-          id,
-          rows: 4,
-          spellcheck: 'false',
-          placeholder: item.placeholder,
-          onchange: () => send(item.key, textarea.value),
-        });
-        return { node: textarea, input: textarea, set: (v) => (textarea.value = v) };
-      }
-      default: {
-        const input = el('input', {
-          type: 'text',
-          id,
-          spellcheck: 'false',
-          placeholder: item.placeholder,
-          onchange: () => send(item.key, input.value),
-        });
-        return { node: input, input, set: (v) => (input.value = v) };
-      }
+        break;
+      case 'number':
+        node = el('input', { type, id, min, max, step: step || 1 });
+        break;
+      case 'text':
+        node = el('textarea', { ...text, rows: 4 });
+        break;
+      default:
+        node = el('input', { ...text, type: 'text' });
     }
+    node.onchange = () => send(node.value);
+    return {
+      node,
+      set(value) {
+        if (type === 'enum' || document.activeElement !== node) node.value = value;
+      },
+    };
   }
 
-  /**
-   * 可输入搜索的模型下拉框（input + datalist）。
-   * 获得焦点时先清空输入框，这样下拉列表会显示全部模型；没有选择新值就恢复原值
-   */
-  function createCombobox(item, id) {
-    const datalist = el('datalist', { id: id + '-options' });
+  function createCombobox(item, id, send) {
+    const list = el('datalist', { id: id + '-options' });
     const input = el('input', {
       type: 'text',
       id,
-      list: id + '-options',
+      list: list.id,
       spellcheck: 'false',
       autocomplete: 'off',
-      onfocus: () => {
-        input.dataset.previous = input.value;
-        input.placeholder = input.value;
-        input.value = '';
-      },
-      onblur: () => {
-        if (!input.value.trim()) {
-          input.value = input.dataset.previous || '';
-        }
-        input.placeholder = '';
-      },
-      onchange: () => {
-        const value = input.value.trim();
-        if (value && value !== input.dataset.previous) {
-          send(item.key, value);
-        }
-      },
-      onkeydown: (event) => {
-        if (event.key === 'Enter') {
-          input.blur();
-        }
-      },
     });
-    comboLists.push({ item, datalist });
-    fillModelOptions(datalist, item);
-    return { node: el('div', { className: 'combobox' }, [input, datalist]), input, set: (v) => (input.value = v) };
-  }
-
-  /** 获取到的模型在前，内置推荐模型在后；推荐和即将下线的模型在选项里标注 */
-  function fillModelOptions(datalist, item) {
-    const fetched = (model.extras.models && model.extras.models.items) || [];
-    const builtin = new Set(item.options.map((o) => o.value));
-    const seen = new Set();
-    const options = [];
-    const add = (value, shutdownDate) => {
-      if (seen.has(value)) {
-        return;
-      }
-      seen.add(value);
-      const notes = [];
-      if (builtin.has(value)) {
-        notes.push(s('models.recommended'));
-      }
-      if (shutdownDate) {
-        notes.push(format(s('models.shutdown'), { date: shutdownDate }));
-      }
-      options.push(el('option', { value, label: notes.join(' · ') || undefined }));
+    // 聚焦时清空以显示所有选项，未选择时恢复最新值。
+    input.onfocus = () => {
+      input.placeholder = input.value;
+      input.value = '';
     };
-    fetched.forEach((m) => add(m.id, m.shutdownDate));
-    item.options.forEach((o) => add(o.value));
-    datalist.replaceChildren(...options);
+    input.onblur = () => {
+      if (!input.value.trim()) input.value = model.values[item.key];
+      input.placeholder = '';
+    };
+    input.onchange = () => {
+      const value = input.value.trim();
+      if (value && value !== model.values[item.key]) send(value);
+    };
+    input.onkeydown = (event) => {
+      if (event.key === 'Enter') input.blur();
+    };
+
+    const builtin = new Set(item.options.map((o) => o.value));
+    function options() {
+      // 获取到的模型排在前面，按名称去重并保留下线日期。
+      const fetched = new Map(model.widgets.models.items.map((m) => [m.id, m.shutdownDate]));
+      const names = new Set([...fetched.keys(), ...builtin]);
+      list.replaceChildren(
+        ...Array.from(names, (value) => {
+          const date = fetched.get(value);
+          const label = [
+            builtin.has(value) && s('models.recommended'),
+            date && format(s('models.shutdown'), { date }),
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return el('option', { value, label: label || undefined });
+        }),
+      );
+    }
+    options();
+    return {
+      node: div('combobox', input, list),
+      options,
+      set(value) {
+        if (document.activeElement !== input) input.value = value;
+      },
+    };
   }
 
-  function refreshComboboxes() {
-    for (const { item, datalist } of comboLists) {
-      fillModelOptions(datalist, item);
-    }
+  function action(text, type, disabled) {
+    const node = button(s(text), () => vscode.postMessage({ type }), 'button secondary');
+    node.disabled = disabled;
+    return node;
   }
-
-  /** 把最新值写回控件；正在编辑的输入框不覆盖，避免打断输入 */
-  function applyValue(key, force) {
-    const entry = controls.get(key);
-    if (!entry) {
-      return;
-    }
-    const value = model.values[key];
-    const typing =
-      (['string', 'number', 'text'].includes(entry.item.type) || entry.item.combobox) &&
-      document.activeElement === entry.control.input;
-    if (force || !typing) {
-      entry.control.set(value);
-    }
-    entry.reset.classList.toggle('hidden', value === model.defaults[key]);
-  }
-
-  function showValidation(key, message) {
-    const entry = controls.get(key);
-    if (entry) {
-      entry.error.textContent = message || '';
-      entry.row.classList.toggle('invalid', !!message);
-    }
-  }
-
-  // ------------------------------------------------------------ 自定义组件
-
-  const textRow = (label, description, control) =>
-    el('div', { className: 'row' }, [
-      el('div', { className: 'row-text' }, [
-        el('div', { className: 'row-label', text: label }),
-        description && el('div', { className: 'row-description', text: description }),
-      ]),
-      el('div', { className: 'row-control' }, control),
-    ]);
-
-  const button = (text, type, secondary, disabled) =>
-    el('button', {
-      type: 'button',
-      className: 'button' + (secondary ? ' secondary' : ''),
-      text,
-      disabled,
-      onclick: () => vscode.postMessage({ type }),
-    });
 
   const widgets = {
-    models: () => {
-      const info = model.extras.models || { status: 'idle', count: 0 };
+    models(info) {
       const time = info.fetchedAt ? new Date(info.fetchedAt).toLocaleString() : '';
       let status = s('models.idle');
       if (info.status === 'loading') {
@@ -343,30 +231,24 @@
         }
       }
       return [
-        textRow(
+        row(
           s('models.label'),
           status,
-          button(s('models.refresh'), 'models-refresh', true, info.status === 'loading'),
+          action('models.refresh', 'models-refresh', info.status === 'loading'),
         ),
       ];
     },
-    apiKey: () => {
-      const ex = model.extras;
+    apiKey(masked) {
       const input = el('input', {
         type: 'password',
-        className: 'apikey-input',
+        class: 'apikey-input',
         autocomplete: 'off',
         spellcheck: 'false',
         'aria-label': s('apiKey.label'),
-        placeholder: ex.hasApiKey ? s('apiKey.placeholderReplace') : s('apiKey.placeholder'),
+        placeholder: masked ? s('apiKey.placeholderReplace') : s('apiKey.placeholder'),
       });
-      const error = el('div', { className: 'row-error', role: 'alert' });
-      const save = el('button', {
-        type: 'button',
-        className: 'button',
-        text: ex.hasApiKey ? s('apiKey.update') : s('apiKey.save'),
-      });
-      const submit = () => {
+      const error = el('div', { class: 'row-error', role: 'alert' });
+      const save = button(s(masked ? 'apiKey.update' : 'apiKey.save'), () => {
         const value = input.value.trim();
         if (!value) {
           error.textContent = s('apiKey.empty');
@@ -375,31 +257,25 @@
         error.textContent = '';
         save.disabled = true;
         vscode.postMessage({ type: 'apikey-set', value });
-      };
-      save.addEventListener('click', submit);
-      input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
-          submit();
-        }
       });
-      const toggle = el('button', {
-        type: 'button',
-        className: 'link-button',
-        text: s('apiKey.show'),
-        onclick: () => {
+      input.onkeydown = (event) => {
+        if (event.key === 'Enter') save.click();
+      };
+      const toggle = button(
+        s('apiKey.show'),
+        () => {
           const show = input.type === 'password';
           input.type = show ? 'text' : 'password';
-          toggle.textContent = show ? s('apiKey.hide') : s('apiKey.show');
+          toggle.textContent = s(show ? 'apiKey.hide' : 'apiKey.show');
         },
-      });
-      // 清除不弹框：第一次点击变成“确认清除？”，3 秒内再点一次才清除
+        'link-button',
+      );
+      // 三秒内再次点击才清除。
       const clear =
-        ex.hasApiKey &&
-        el('button', {
-          type: 'button',
-          className: 'button secondary',
-          text: s('apiKey.clear'),
-          onclick: () => {
+        masked &&
+        button(
+          s('apiKey.clear'),
+          () => {
             if (clear.dataset.confirm) {
               vscode.postMessage({ type: 'apikey-clear' });
               return;
@@ -411,102 +287,78 @@
               clear.textContent = s('apiKey.clear');
             }, 3000);
           },
-        });
-      apiKeyUi = { error, save };
+          'button secondary',
+        );
+      const status = el('span', {
+        class: masked ? 'status' : 'status muted',
+        text: masked || s('apiKey.notSet'),
+      });
       return [
-        textRow(
-          s('apiKey.label'),
-          s('apiKey.description'),
-          el('span', {
-            className: 'status' + (ex.hasApiKey ? '' : ' muted'),
-            text: ex.hasApiKey ? ex.apiKeyMasked : s('apiKey.notSet'),
-          }),
-        ),
-        el('div', { className: 'row stacked' }, [
-          el('div', { className: 'row-control' }, [input, toggle, save, clear]),
-          error,
-        ]),
+        row(s('apiKey.label'), s('apiKey.description'), status),
+        div('row stacked', div('row-control', input, toggle, save, clear), error),
       ];
     },
-    history: () => {
-      const ex = model.extras;
+    history(count) {
+      const description = format(s('history.description'), { count, limit: model.historyLimit });
       return [
-        textRow(
-          s('history.label'),
-          format(s('history.description'), { count: ex.historyCount, limit: ex.historyLimit }),
-          button(s('history.clear'), 'history-clear', true, ex.historyCount === 0),
-        ),
+        row(s('history.label'), description, action('history.clear', 'history-clear', count === 0)),
       ];
     },
-    about: () => {
-      const ex = model.extras;
-      const link = (key) => el('a', { href: ex.links[key], text: s('about.' + key) });
+    about(info) {
+      const links = Object.entries(info.links).map(([key, href]) =>
+        el('a', { href, text: s('about.' + key) }),
+      );
       return [
-        textRow(s('about.version'), '', el('span', { className: 'status', text: ex.version })),
-        textRow(s('about.vscodeVersion'), '', el('span', { className: 'status', text: ex.vscodeVersion })),
-        textRow(
-          s('about.links'),
+        row(s('about.version'), '', el('span', { class: 'status', text: info.version })),
+        row(
+          s('about.vscodeVersion'),
           '',
-          el('div', { className: 'links' }, ['repository', 'changelog', 'issues', 'marketplace'].map(link)),
+          el('span', { class: 'status', text: info.vscodeVersion }),
         ),
+        row(s('about.links'), '', div('links', ...links)),
       ];
     },
   };
 
-  function refreshWidgets() {
-    for (const [widget, card] of widgetCards) {
-      const signature = signatureOf(widget);
-      if (widgetSignatures.get(widget) !== signature) {
-        widgetSignatures.set(widget, signature);
-        card.replaceChildren(...widgets[widget]());
-      }
-    }
-  }
-
-  // ------------------------------------------------------------ 消息
-
-  window.addEventListener('message', (event) => {
-    const m = event.data || {};
+  window.addEventListener('message', ({ data: m }) => {
     if (m.type === 'settings-init') {
-      model = {
-        categories: m.categories,
-        values: m.values,
-        defaults: m.defaults,
-        extras: m.extras,
-        strings: m.strings || {},
-      };
-      navigate(m.category || current);
+      model = m;
+      navigate(m.category || vscode.getState()?.category || 'general');
       return;
     }
-    if (!model) {
-      return;
-    }
+    if (!model) return;
     switch (m.type) {
-      case 'settings-values': {
-        const previous = model.values;
-        model.values = m.values;
-        for (const key of Object.keys(m.values)) {
-          if (previous[key] !== m.values[key]) {
-            applyValue(key, false);
+      case 'settings-change':
+        model.values[m.key] = m.value;
+        controls.get(m.key)?.update(m.value);
+        controls.get(m.key)?.validate();
+        break;
+      case 'settings-validation':
+        controls.get(m.key)?.validate(m.error);
+        break;
+      case 'widget-change': {
+        if (model.widgets[m.widget] === m.value) return;
+        model.widgets[m.widget] = m.value;
+        document.getElementById(m.widget)?.replaceChildren(...widgets[m.widget](m.value));
+        if (m.widget === 'models') {
+          const combo = controls.get('gpt.model');
+          combo?.options();
+          // 刷新列表时仅在已保存的模型实际变化时更新输入框，保留未通过校验的输入。
+          if (model.values['gpt.model'] !== m.model) {
+            model.values['gpt.model'] = m.model;
+            combo?.update(m.model);
           }
         }
         break;
       }
-      case 'settings-validation':
-        showValidation(m.key, m.error);
-        break;
-      case 'settings-extras':
-        model.extras = m.extras;
-        refreshWidgets();
-        refreshComboboxes();
-        break;
-      case 'apikey-result':
-        // 保存成功时组件会随新的掩码重新渲染；失败时在输入框下方显示原因
-        if (apiKeyUi) {
-          apiKeyUi.error.textContent = m.error || '';
-          apiKeyUi.save.disabled = false;
+      case 'apikey-result': {
+        const save = content.querySelector('#apiKey .button');
+        if (save) {
+          content.querySelector('#apiKey .row-error').textContent = m.error || '';
+          save.disabled = false;
         }
         break;
+      }
       case 'settings-navigate':
         navigate(m.category);
         break;

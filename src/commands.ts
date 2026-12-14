@@ -4,29 +4,11 @@ import ChatgptViewProvider from './chatgpt-view-provider';
 import { configManager } from './config';
 import { DiffApplyManager } from './diff-apply';
 import { i18n } from './i18n';
-import { BUILTIN_PROMPT_COMMANDS, CUSTOM_PROMPT_COMMANDS, isCategoryId } from './settings/schema';
+import { CUSTOM_PROMPTS, PROMPT_COMMANDS, isCategoryId } from './settings/schema';
 import { SettingsPanel } from './settings/settings-panel';
 
-/** 右键菜单命令，对应 package.json 中 `${command}-enabled` 的上下文开关 */
-const menuCommands = [...BUILTIN_PROMPT_COMMANDS, 'adhoc', ...CUSTOM_PROMPT_COMMANDS];
-
-/** 直接使用设置中 Prompt 的内置命令 */
-const builtinPromptCommands = BUILTIN_PROMPT_COMMANDS;
-
-/** 首次使用时让用户输入 Prompt 并保存的自定义命令：[命令名, 输入框文案的 i18n 前缀] */
-const customPromptCommands: [string, string][] = [
-  ['customPrompt1', 'chatgpt.pageMessage.customCommand1'],
-  ['customPrompt2', 'chatgpt.pageMessage.customCommand2'],
-];
-
-interface SelectionContext {
-  code: string;
-  language: string;
-  fileName: string;
-}
-
 /** 读取当前编辑器的选中代码（去掉首尾空白）；没有编辑器或没有选中内容时返回 undefined */
-function getSelectionContext(): SelectionContext | undefined {
+function getSelectionContext() {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
     return undefined;
@@ -60,11 +42,18 @@ export function registerCommands(
   diffManager: DiffApplyManager,
   settingsPanel: SettingsPanel,
 ) {
-  const sendWithSelection = (prompt: string, command: string, selection: SelectionContext) => {
-    chatGptViewProvider.sendApiRequest(prompt, { command, ...selection });
-  };
+  const { settings } = configManager;
+  for (const command of [...PROMPT_COMMANDS, 'adhoc']) {
+    const key = command + '-enabled';
+    vscode.commands.executeCommand('setContext', key, settings.get<boolean>('promptPrefix.' + key));
+  }
 
   context.subscriptions.push(
+    settings.onDidChange(({ key, value }) => {
+      if (key.startsWith('promptPrefix.') && key.endsWith('-enabled')) {
+        vscode.commands.executeCommand('setContext', key.slice('promptPrefix.'.length), value);
+      }
+    }),
     // 打开插件自己的设置页；可传入分类 id 直接定位（如 'account'、'contextMenu'）
     vscode.commands.registerCommand('vscode-chatgpt.openSettings', (category?: unknown) =>
       settingsPanel.show(isCategoryId(category) ? category : undefined),
@@ -84,7 +73,7 @@ export function registerCommands(
         prompt: i18n.t('chatgpt.pageMessage.askAnything.inputBox.prompt'),
       });
       if (question) {
-        chatGptViewProvider.sendApiRequest(question, { command: 'freeText' });
+        chatGptViewProvider.sendApiRequest(question);
       }
     }),
 
@@ -99,36 +88,30 @@ export function registerCommands(
     // 清除 API Key 和全部会话
     vscode.commands.registerCommand('vscode-chatgpt.clearSession', async () => {
       await configManager.clearApiKey();
-      chatGptViewProvider.clearSession();
+      await chatGptViewProvider.clearAllHistory();
     }),
 
-    // 内置右键命令：选中代码 + 配置中的 promptPrefix
-    ...builtinPromptCommands.map((command) =>
-      vscode.commands.registerCommand(`vscode-chatgpt.${command}`, () => {
-        const selection = getSelectionContext();
-        const prompt = configManager.getPromptPrefix(command);
-        if (selection && prompt) {
-          sendWithSelection(prompt, command, selection);
-        }
-      }),
-    ),
-
-    // 自定义命令：首次使用时输入 Prompt 并保存到配置，之后直接使用
-    ...customPromptCommands.map(([command, i18nPrefix]) =>
+    // 自定义命令首次使用时询问并保存 Prompt，之后与内置命令共用发送流程。
+    ...PROMPT_COMMANDS.map((command) =>
       vscode.commands.registerCommand(`vscode-chatgpt.${command}`, async () => {
         const selection = getSelectionContext();
         if (!selection) {
           return;
         }
-        let prompt = configManager.getPromptPrefix(command);
-        if (!prompt) {
-          prompt = await askForPrompt(i18nPrefix);
-          if (!prompt) {
+        const key = `promptPrefix.${command}`;
+        let prompt = settings.get<string>(key);
+        const inputPrefix = CUSTOM_PROMPTS.get(command);
+        if (!prompt && inputPrefix) {
+          const input = await askForPrompt(inputPrefix);
+          if (!input) {
             return;
           }
-          await configManager.setPromptPrefix(command, prompt);
+          await settings.set(key, input);
+          prompt = input;
         }
-        sendWithSelection(prompt, command, selection);
+        if (prompt) {
+          chatGptViewProvider.sendApiRequest(prompt, selection);
+        }
       }),
     ),
 
@@ -146,7 +129,7 @@ export function registerCommands(
         return;
       }
       configManager.setAdhocPrompt(prompt);
-      sendWithSelection(prompt, 'adhoc', selection);
+      chatGptViewProvider.sendApiRequest(prompt, selection);
     }),
 
     // Ask with Selection：把选中代码作为附件放到输入框上方
@@ -156,19 +139,12 @@ export function registerCommands(
         return;
       }
       await chatGptViewProvider.showWebview();
-      chatGptViewProvider.attachSelection(
-        editor.document.getText(editor.selection),
-        editor.document.languageId,
-        path.basename(editor.document.fileName),
-        true,
-      );
+      chatGptViewProvider.sendMessageToWebview({
+        type: 'selection-data',
+        content: editor.document.getText(editor.selection),
+        language: editor.document.languageId,
+        filename: path.basename(editor.document.fileName),
+      });
     }),
   );
-}
-
-export function setRightMenu() {
-  menuCommands.forEach((command) => {
-    const commandEnabled = configManager.getPromptPrefixEnabled(command);
-    vscode.commands.executeCommand('setContext', `${command}-enabled`, commandEnabled);
-  });
 }

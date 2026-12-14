@@ -2,20 +2,19 @@ import OpenAI from 'openai';
 import { configManager } from './config';
 import { ChatMessage } from './conversation-store';
 import { i18n } from './i18n';
-import { DEFAULT_MODEL, RawModel, resolveReasoning } from './models';
+import { DEFAULT_MODEL, RawModel, ReasoningMode, resolveReasoning } from './models';
 
-export interface SendMessageOptions {
-  systemMessage?: string;
-  onProgress?: (text: string) => void;
-  abortSignal?: AbortSignal;
+interface SendMessageOptions {
+  onProgress: (text: string) => void;
+  abortSignal: AbortSignal;
 }
 
 /** 按当前设置创建客户端：对话请求和获取模型列表使用同一套 API 地址、Key 和组织 ID */
-export function createOpenAIClient(): OpenAI {
+function createOpenAIClient(): OpenAI {
   return new OpenAI({
     apiKey: configManager.apiKey,
     baseURL: configManager.apiBaseUrl || undefined,
-    organization: configManager.organization || undefined,
+    organization: configManager.settings.get<string>('gpt.organization') || undefined,
   });
 }
 
@@ -32,56 +31,25 @@ export async function listModels(): Promise<RawModel[]> {
 }
 
 export class OpenAIService {
-  private client?: OpenAI;
-  private clientSignature = '';
-  private messages: OpenAI.Chat.ChatCompletionMessageParam[] = [];
+  private readonly messages: ChatMessage[];
+  private systemMessage?: string;
 
-  /**
-   * 按需获取 OpenAI 客户端。
-   * apiKey / apiBaseUrl / organization 任一发生变化时重建客户端，但保留 messages：
-   * 更新 Key 或切换 API 地址后立即生效，且不会丢失当前对话上下文。
-   */
-  private getClient(): OpenAI {
-    const apiKey = configManager.apiKey;
-    const baseURL = configManager.apiBaseUrl || undefined;
-    const organization = configManager.organization || undefined;
-    const signature = JSON.stringify([apiKey, baseURL, organization]);
-
-    if (!this.client || signature !== this.clientSignature) {
-      this.client = createOpenAIClient();
-      this.clientSignature = signature;
+  constructor(history: ChatMessage[] = []) {
+    this.messages = [...history];
+    if (history.length) {
+      this.systemMessage = configManager.settings.get<string>('gpt.systemMessage');
     }
-    return this.client;
   }
 
-  public clearSession() {
-    this.messages = [];
-  }
-
-  /** 获取当前对话中的 user/assistant 消息（不含 system） */
   public getConversationMessages(): ChatMessage[] {
-    return this.messages
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content as string }));
-  }
-
-  /** 从历史记录中恢复对话上下文 */
-  public loadConversation(chatMessages: ChatMessage[], systemMessage?: string) {
-    this.messages = [];
-    if (systemMessage) {
-      this.messages.push({ role: 'system', content: systemMessage });
-    }
-    for (const msg of chatMessages) {
-      this.messages.push({ role: msg.role, content: msg.content });
-    }
+    return [...this.messages];
   }
 
   public async sendMessage(prompt: string, options: SendMessageOptions): Promise<string> {
-    if (this.messages.length === 0 && options.systemMessage) {
-      this.messages.push({ role: 'system', content: options.systemMessage });
+    if (!this.messages.length && !this.systemMessage) {
+      this.systemMessage = configManager.settings.get<string>('gpt.systemMessage');
     }
-
-    this.messages.push({ role: 'user', content: prompt });
+    const question: ChatMessage = { role: 'user', content: prompt };
     let fullResponse = '';
 
     try {
@@ -90,56 +58,59 @@ export class OpenAIService {
 
       const createParams: OpenAI.Chat.ChatCompletionCreateParamsStreaming = {
         model,
-        messages: this.messages,
+        messages: this.systemMessage
+          ? [{ role: 'system', content: this.systemMessage }, ...this.messages, question]
+          : [...this.messages, question],
         stream: true,
       };
 
       // “推理参数”为自动时按模型名判断，也可以在设置页强制指定
-      const reasoning = resolveReasoning(model, configManager.reasoningMode);
+      const { settings } = configManager;
+      const reasoning = resolveReasoning(model, settings.get<ReasoningMode>('gpt.reasoningMode'));
       if (reasoning) {
         // 推理模型（GPT-5 及之后、o 系列）：不支持 max_tokens 和自定义 temperature，
         // 需使用 max_completion_tokens（包含隐藏推理 token，单独配置更大的上限）
         // eslint-disable-next-line @typescript-eslint/naming-convention
-        createParams.max_completion_tokens = configManager.reasoningMaxTokens;
+        createParams.max_completion_tokens = settings.get<number>('gpt.reasoningMaxTokens');
         // eslint-disable-next-line @typescript-eslint/naming-convention
-        createParams.reasoning_effort = configManager.reasoningEffort;
+        createParams.reasoning_effort = settings.get<'low' | 'medium' | 'high'>(
+          'gpt.reasoningEffort',
+        );
       } else {
         // 非推理模型（如自定义模型名里填写的兼容接口模型）继续使用 max_tokens 和 temperature
         // eslint-disable-next-line @typescript-eslint/naming-convention
-        createParams.max_tokens = configManager.maxTokens;
-        createParams.temperature = configManager.temperature;
+        createParams.max_tokens = settings.get<number>('gpt.maxTokens');
+        createParams.temperature = settings.get<number>('gpt.temperature');
       }
 
-      const stream = await this.getClient().chat.completions.create(createParams, {
+      const stream = await createOpenAIClient().chat.completions.create(createParams, {
         signal: options.abortSignal,
       });
 
       let finishReason: string | null | undefined;
       for await (const chunk of stream) {
         finishReason = chunk.choices[0]?.finish_reason ?? finishReason;
-        const delta = chunk.choices[0]?.delta?.content || '';
-        fullResponse += delta;
-        if (options.onProgress) {
-          options.onProgress(fullResponse);
+        if (options.abortSignal.aborted) {
+          break;
         }
+        fullResponse += chunk.choices[0]?.delta?.content || '';
+        options.onProgress(fullResponse);
       }
 
       // 推理 token 耗尽：模型只“思考”没有输出，给出明确提示而不是显示一个空气泡
       if (reasoning && finishReason === 'length' && !fullResponse.trim()) {
         throw new Error(i18n.t('chatgpt.pageMessage.reasoningTokensExhausted.message'));
       }
-
-      this.messages.push({ role: 'assistant', content: fullResponse });
-      return fullResponse;
-    } catch (error: any) {
-      if (options.abortSignal?.aborted && fullResponse) {
-        // 用户主动停止：保留已生成的部分回答，让上下文、历史记录与界面显示一致
-        this.messages.push({ role: 'assistant', content: fullResponse });
-      } else {
-        // 请求失败（或停止时尚无任何输出）：移除本轮的用户消息
-        this.messages.pop();
+    } catch (error) {
+      if (!options.abortSignal.aborted) {
+        throw error;
       }
-      throw error;
     }
+
+    // 流中断可能抛错，也可能正常结束。只提交完整的一轮或用户停止前收到的部分回答。
+    if (!options.abortSignal.aborted || fullResponse) {
+      this.messages.push(question, { role: 'assistant', content: fullResponse });
+    }
+    return fullResponse;
   }
 }

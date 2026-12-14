@@ -84,6 +84,16 @@ suite('SettingsStore', () => {
     assert.strictEqual(store.get('gpt.model'), 'gpt-6-luna');
   });
 
+  test('重置时通知设置页恢复当前语言的默认值', async () => {
+    const store = new SettingsStore(createState().state, t);
+    const key = 'promptPrefix.explain';
+    await store.set(key, 'Mine');
+    const changes: SettingChange[] = [];
+    store.onDidChange((change) => changes.push(change));
+    await store.reset(key);
+    assert.deepStrictEqual(changes, [{ key, value: t('chatgpt.promptPrefix.explain.default') }]);
+  });
+
   test('本机设置保存在单独的 key，不随普通设置同步', async () => {
     const { state, read } = createState();
     const store = new SettingsStore(state, t);

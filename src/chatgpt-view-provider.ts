@@ -1,105 +1,92 @@
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { alignIndentation, indentWidth, IndentStyle } from './code-indent';
 import { OpenAIService } from './openai-service';
 import { configManager } from './config';
-import { ConversationStore } from './conversation-store';
+import type { IncomingMessage, WebviewMessage } from '../types';
+import { Conversation, ConversationStore } from './conversation-store';
 import { mergeAiIntoDocument } from './code-merge';
 import { DiffApplyManager } from './diff-apply';
 import { i18n } from './i18n';
 import { DEFAULT_MODEL, getContextWindow } from './models';
 import { PendingMessageQueue } from './pending-message-queue';
-import { buildCsp } from './webview-security';
+import { buildCsp, getNonce } from './webview-security';
 import { buildQuestion, hasUnclosedCodeFence } from './prompt-builder';
-// import { OnDidReceiveMessageOptions, SendApiRequestOption, WebviewMessageOptions } from './types';
+
+interface RequestOptions {
+  code?: string;
+  language?: string;
+  fileName?: string;
+  previousAnswer?: string;
+}
 
 export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
   private webView?: vscode.WebviewView;
-  private openaiService?: OpenAIService;
-  private questionCount: number = 0;
-  private inProgress: boolean = false;
-  private abortController?: AbortController;
-  private currentConversationId: string = '';
-  private currentMessageId: string = '';
-  private response: string = '';
+  private openaiService = new OpenAIService();
+  private currentConversationId = '';
+  private activeRequest?: AbortController;
   /** 前端脚本已加载并注册消息监听（收到 webview-ready）后才直接发送消息 */
   private webviewReady = false;
   /** 前端就绪前发出的消息，就绪后按顺序补发 */
-  private pendingMessages = new PendingMessageQueue<WebviewMessageOptions>();
+  private pendingMessages = new PendingMessageQueue<WebviewMessage>();
   private conversationStore: ConversationStore;
 
   constructor(private context: vscode.ExtensionContext, private diffManager: DiffApplyManager) {
     this.conversationStore = new ConversationStore(context);
   }
 
-  private webviewViewOnDidReceiveMessage(webviewView: vscode.WebviewView): void {
-    webviewView.webview.onDidReceiveMessage(async (data: OnDidReceiveMessageOptions) => {
-      switch (data.type) {
-        case 'add-question':
-          const question = data.value || '';
-          // 如果前端附带了附加文件内容，使用 option.code 传递给 sendApiRequest
-          // 这样既能通过 buildQuestion 拼接到发送给 API 的数据中，又不会在用户的气泡里显示一大坨代码
-          if (data.attachedContent) {
-            this.sendApiRequest(question, {
-              command: 'freeText',
-              code: data.attachedContent,
-              language: data.attachedLanguage || '',
-            });
-          } else {
-            this.sendApiRequest(question, { command: 'freeText' });
-          }
-          break;
-        case 'insert-code':
-          // appendText 会正确转义 snippet 语法中的 $、}、\，保证代码原样插入，
-          // 同时保留 insertSnippet 的自动缩进与多光标行为
-          vscode.window.activeTextEditor?.insertSnippet(
-            new vscode.SnippetString().appendText(data.value || ''),
-          );
-          break;
-        case 'open-newtab':
-          const document = await vscode.workspace.openTextDocument({
-            content: data.value,
-            language: data.language,
-          });
-          vscode.window.showTextDocument(document);
-          break;
-        case 'clear-conversation':
-          this.openaiService?.clearSession();
-          this.currentConversationId = '';
-          break;
-        case 'stop-generating':
-          this.stopGenerating();
-          break;
-        case 'load-history':
-          this.sendHistoryList();
-          break;
-        case 'load-conversation':
-          await this.loadConversation(data.value || '');
-          break;
-        case 'delete-conversation':
-          await this.deleteConversation(data.value || '');
-          break;
-        case 'get-current-file':
-          this.handleGetCurrentFile();
-          break;
-        case 'webview-ready':
-          this.handleWebviewReady();
-          break;
-        case 'apply-code':
-          await this.handleApplyCode(data);
-          break;
-        default:
-          break;
-      }
-    });
+  private async onMessage(data: IncomingMessage): Promise<void> {
+    switch (data.type) {
+      case 'add-question':
+        this.sendApiRequest(data.value || '', {
+          code: data.attachedContent,
+          language: data.attachedLanguage,
+        });
+        break;
+      case 'insert-code':
+        // appendText 会正确转义 snippet 语法中的 $、}、\，保证代码原样插入，
+        // 同时保留 insertSnippet 的自动缩进与多光标行为
+        vscode.window.activeTextEditor?.insertSnippet(
+          new vscode.SnippetString().appendText(data.value || ''),
+        );
+        break;
+      case 'open-newtab':
+        const document = await vscode.workspace.openTextDocument({
+          content: data.value,
+          language: data.language,
+        });
+        vscode.window.showTextDocument(document);
+        break;
+      case 'clear-conversation':
+        this.resetConversation();
+        break;
+      case 'stop-generating':
+        this.activeRequest?.abort();
+        break;
+      case 'load-history':
+        this.sendHistoryList();
+        break;
+      case 'load-conversation':
+        await this.loadConversation(data.value || '');
+        break;
+      case 'delete-conversation':
+        await this.deleteConversation(data.value || '');
+        break;
+      case 'get-current-file':
+        this.handleGetCurrentFile();
+        break;
+      case 'webview-ready':
+        this.handleWebviewReady();
+        break;
+      case 'apply-code':
+        await this.handleApplyCode(data.value || '');
+        break;
+    }
   }
 
-  public resolveWebviewView(
-    webviewView: vscode.WebviewView,
-    _context: vscode.WebviewViewResolveContext,
-    _token: vscode.CancellationToken,
-  ) {
+  public resolveWebviewView(webviewView: vscode.WebviewView) {
     this.webView = webviewView;
     this.webviewReady = false;
     webviewView.webview.options = {
@@ -107,7 +94,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       localResourceRoots: [this.context.extensionUri],
     };
     webviewView.webview.html = this.getWebviewHtml(webviewView.webview);
-    this.webviewViewOnDidReceiveMessage(webviewView);
+    webviewView.webview.onDidReceiveMessage((message) => this.onMessage(message));
     webviewView.onDidDispose(() => {
       if (this.webView === webviewView) {
         this.webView = undefined;
@@ -118,17 +105,10 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     // 模型名称、历史列表等初始状态在前端发来 webview-ready 后推送（见 handleWebviewReady）
   }
 
-  private stopGenerating(): void {
-    this.abortController?.abort?.();
-    this.inProgress = false;
-    this.sendMessageToWebview({ type: 'show-in-progress', inProgress: this.inProgress });
-    this.sendMessageToWebview({
-      type: 'add-answer',
-      value: this.response,
-      done: true,
-      id: this.currentMessageId,
-      autoScroll: configManager.autoScroll,
-    });
+  private resetConversation(conversation?: Conversation): void {
+    this.activeRequest?.abort();
+    this.currentConversationId = conversation?.id ?? '';
+    this.openaiService = new OpenAIService(conversation?.messages);
   }
 
   /** 读取当前活动编辑器文件信息并回传给前端 */
@@ -157,7 +137,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
   }
 
   /** 将 AI 代码与当前编辑器内容做 Diff 对比；确认后可在 Diff 标题栏一键写回 */
-  private async handleApplyCode(data: OnDidReceiveMessageOptions): Promise<void> {
+  private async handleApplyCode(aiCode: string): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
       vscode.window.showWarningMessage('No active editor to apply code to.');
@@ -169,7 +149,6 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    const aiCode = data.value || '';
     if (!aiCode.trim()) {
       vscode.window.showWarningMessage('AI code block is empty.');
       return;
@@ -234,49 +213,6 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  /** 将选中代码作为附件发送到 Webview（Ask with Selection） */
-  public attachSelection(
-    content: string,
-    language: string,
-    fileName: string,
-    isSelection: boolean,
-  ): void {
-    this.sendMessageToWebview({
-      type: 'selection-data',
-      filename: fileName,
-      language,
-      content,
-      isSelection,
-    });
-  }
-
-  public clearSession(): void {
-    this.stopGenerating();
-    this.openaiService?.clearSession();
-    this.openaiService = undefined;
-    this.conversationStore.clearAll();
-    // 同时清理前端聊天显示（旧消息不再残留）
-    this.sendMessageToWebview({ type: 'clear-conversation' }, true);
-    this.sendMessageToWebview({ type: 'load-history', history: [] }, true);
-  }
-
-  /**
-   * 确保 API Key 存在且 OpenAIService 已创建。
-   * 注意：配置变化时不再重建 service —— 模型/参数每次请求实时读取，
-   * apiKey / apiBaseUrl / organization 的变化由 OpenAIService 内部检测并重建客户端，
-   * 从而保留当前对话上下文，避免保存时覆盖历史记录。
-   */
-  /**
-   * 确保 OpenAIService 已创建。apiKey / apiBaseUrl / organization 的变化由 OpenAIService
-   * 内部检测并重建客户端，从而保留当前对话上下文。API Key 是否存在只在发送请求时检查
-   */
-  private ensureService(): OpenAIService {
-    if (!this.openaiService) {
-      this.openaiService = new OpenAIService();
-    }
-    return this.openaiService;
-  }
-
   /** 没有 API Key：不弹框，在聊天面板显示提示，并打开设置页的「账号与 API」 */
   private async handleMissingApiKey(): Promise<void> {
     await this.showWebview();
@@ -297,133 +233,91 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     await vscode.commands.executeCommand('vscode-chatgpt-plugin.view.focus');
   }
 
-  private createAbortController(): void {
-    this.abortController = new AbortController();
-  }
-
-  private processPreviousAnswer(option: SendApiRequestOption): void {
-    if (!!option.previousAnswer) {
-      this.response = option.previousAnswer + this.response;
+  private async offerContinuation(previousAnswer: string): Promise<void> {
+    const service = this.openaiService;
+    const more = i18n.t('chatgpt.pageMessage.dontComplete.choose');
+    const choice = await vscode.window.showInformationMessage(
+      i18n.t('chatgpt.pageMessage.dontComplete.message'),
+      more,
+    );
+    if (choice === more && this.openaiService === service) {
+      this.sendApiRequest(i18n.t('chatgpt.pageMessage.dontComplete.prompt'), { previousAnswer });
     }
   }
 
-  private async checkForContinuation(option: SendApiRequestOption): Promise<void> {
-    const hasContinuation = hasUnclosedCodeFence(this.response);
-    if (hasContinuation) {
-      this.response = this.response + ' \r\n ```\r\n';
-      const dontCompleteMessage = i18n.t('chatgpt.pageMessage.dontComplete.message');
-      const dontCompleteChoose = i18n.t('chatgpt.pageMessage.dontComplete.choose');
-      const choice = await vscode.window.showInformationMessage(
-        dontCompleteMessage,
-        dontCompleteChoose,
-      );
-      if (choice === dontCompleteChoose) {
-        const prompt = i18n.t('chatgpt.pageMessage.dontComplete.prompt');
-        this.sendApiRequest(prompt, {
-          command: option.command,
-          code: undefined,
-          previousAnswer: this.response,
+  public async sendApiRequest(prompt: string, option: RequestOptions = {}): Promise<void> {
+    if (this.activeRequest) {
+      return;
+    }
+    if (!configManager.apiKey) {
+      return this.handleMissingApiKey();
+    }
+
+    const id = randomUUID();
+    const service = this.openaiService;
+    this.activeRequest = new AbortController();
+    const { signal } = this.activeRequest;
+    const sendAnswer = (value: string, done = false) => {
+      if (service === this.openaiService) {
+        this.sendMessageToWebview({
+          type: 'add-answer',
+          value,
+          id,
+          done,
+          autoScroll: configManager.autoScroll,
         });
       }
-    }
-  }
-
-  private async subscribeResponseDialog(): Promise<void> {
-    if (configManager.subscribeToResponse) {
-      const subscribeToResponseMessage = i18n.t('chatgpt.pageMessage.subscribeToResponse.message');
-      const subscribeToResponseChoose = i18n.t('chatgpt.pageMessage.subscribeToResponse.choose');
-
-      vscode.window
-        .showInformationMessage(subscribeToResponseMessage, subscribeToResponseChoose)
-        .then(async () => {
-          await vscode.commands.executeCommand('vscode-chatgpt-plugin.view.focus');
-        });
-    }
-  }
-
-  public async sendApiRequest(prompt: string, option: SendApiRequestOption): Promise<void> {
-    if (this.inProgress) {
-      return;
-    }
-    this.questionCount++;
-    this.currentMessageId = this.getRandomId();
-
-    if (!configManager.apiKey) {
-      await this.handleMissingApiKey();
-      return;
-    }
-    this.ensureService();
-    this.response = '';
-
-    const question = buildQuestion(prompt, option.code, option.language, option.fileName);
-    await this.showWebview();
-    this.inProgress = true;
-    this.createAbortController();
-    // 记录本次请求自己的 controller，用来判断异常是否由“停止生成”引起
-    const abortController = this.abortController;
-    this.sendMessageToWebview({
-      type: 'show-in-progress',
-      inProgress: this.inProgress,
-      showStopButton: true,
-    });
-    // 如果是新对话，分配一个对话 ID；否则沿用当前对话 ID
-    if (!this.currentConversationId) {
-      this.currentConversationId = this.getRandomId();
-    }
-    this.sendMessageToWebview({
-      type: 'add-question',
-      value: prompt,
-      code: option.code,
-      autoScroll: configManager.autoScroll,
-    });
+    };
 
     try {
-      if (this.openaiService) {
-        this.response = await this.openaiService.sendMessage(question, {
-          systemMessage: configManager.systemMessage,
-          abortSignal: this.abortController?.signal,
-          onProgress: (text) => {
-            this.response = text;
-            this.sendMessageToWebview({
-              type: 'add-answer',
-              value: this.response,
-              id: this.currentMessageId,
-              autoScroll: configManager.autoScroll,
-            });
-          },
-        });
-      }
-      await this.processPreviousAnswer(option);
-      this.checkForContinuation(option);
-      this.sendMessageToWebview({
-        type: 'add-answer',
-        value: this.response,
-        done: true,
-        id: this.currentMessageId,
-        autoScroll: configManager.autoScroll,
-      });
-      // 保存对话到历史
-      await this.saveCurrentConversation();
-      this.sendHistoryList();
-      await this.subscribeResponseDialog();
-    } catch (error: any) {
-      // 用户点击“停止生成”：stopGenerating 已渲染部分回答，这里只保存记录，不显示错误气泡
-      if (abortController?.signal.aborted) {
-        await this.saveCurrentConversation();
-        this.sendHistoryList();
+      await this.showWebview();
+      if (signal.aborted) {
         return;
       }
-      const statusCode = error?.status || error?.statusCode || 'Error';
-      const msg = error?.message || String(error);
+      this.currentConversationId ||= randomUUID();
+      this.sendMessageToWebview({ type: 'show-in-progress', inProgress: true });
       this.sendMessageToWebview({
-        type: 'add-error',
-        value: `[${statusCode}] ${msg}`,
+        type: 'add-question',
+        value: prompt,
         autoScroll: configManager.autoScroll,
       });
-      return;
+      const question = buildQuestion(prompt, option.code, option.language, option.fileName);
+      let response = await service.sendMessage(question, {
+        abortSignal: signal,
+        onProgress: sendAnswer,
+      });
+      if (service !== this.openaiService) {
+        return;
+      }
+      if (!signal.aborted) {
+        response = (option.previousAnswer || '') + response;
+        if (hasUnclosedCodeFence(response)) {
+          response += ' \r\n ```\r\n';
+          void this.offerContinuation(response);
+        }
+      }
+      sendAnswer(response, true);
+      await this.saveCurrentConversation();
+      if (!signal.aborted && configManager.settings.get<boolean>('response.subscribeToResponse')) {
+        vscode.window
+          .showInformationMessage(
+            i18n.t('chatgpt.pageMessage.subscribeToResponse.message'),
+            i18n.t('chatgpt.pageMessage.subscribeToResponse.choose'),
+          )
+          .then(() => vscode.commands.executeCommand('vscode-chatgpt-plugin.view.focus'));
+      }
+    } catch (error: any) {
+      if (!signal.aborted) {
+        const status = error?.status || error?.statusCode || 'Error';
+        this.sendMessageToWebview({
+          type: 'add-error',
+          value: `[${status}] ${error?.message || String(error)}`,
+          autoScroll: configManager.autoScroll,
+        });
+      }
     } finally {
-      this.inProgress = false;
-      this.sendMessageToWebview({ type: 'show-in-progress', inProgress: this.inProgress });
+      this.activeRequest = undefined;
+      this.sendMessageToWebview({ type: 'show-in-progress', inProgress: false });
     }
   }
 
@@ -455,7 +349,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
     }));
-    this.sendMessageToWebview({ type: 'load-history', history });
+    this.sendMessageToWebview({ type: 'load-history', history }, true);
   }
 
   /** 已保存的历史对话数量（设置页显示） */
@@ -465,12 +359,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
 
   /** 清空全部历史（设置页调用）。当前对话一并清掉，避免下一次提问把它重新存回历史 */
   public async clearAllHistory(): Promise<void> {
-    if (this.inProgress) {
-      this.stopGenerating();
-    }
-    // 先清空当前对话 id，再清空存储：被中断的请求随后保存时会因为没有对话 id 而跳过
-    this.currentConversationId = '';
-    this.openaiService?.clearSession();
+    this.resetConversation();
     await this.conversationStore.clearAll();
     this.sendMessageToWebview({ type: 'clear-conversation' }, true);
     this.sendHistoryList();
@@ -484,10 +373,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     }
 
     // 查看历史不需要 API Key，发送新消息时才检查
-    this.ensureService();
-    this.openaiService?.clearSession();
-    this.openaiService?.loadConversation(conversation.messages, configManager.systemMessage);
-    this.currentConversationId = id;
+    this.resetConversation(conversation);
 
     // 告诉前端渲染这些消息
     this.sendMessageToWebview({
@@ -507,8 +393,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     await this.conversationStore.delete(id);
     // 如果删除的是当前对话，清空显示
     if (id === this.currentConversationId) {
-      this.openaiService?.clearSession();
-      this.currentConversationId = '';
+      this.resetConversation();
       this.sendMessageToWebview({ type: 'clear-conversation' });
     }
     this.sendHistoryList();
@@ -516,7 +401,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
 
   /** 保存当前对话到历史 */
   private async saveCurrentConversation(): Promise<void> {
-    if (!this.openaiService || !this.currentConversationId) {
+    if (!this.currentConversationId) {
       return;
     }
     const messages = this.openaiService.getConversationMessages();
@@ -533,6 +418,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
       createdAt: existing?.createdAt || Date.now(),
       messages,
     });
+    this.sendHistoryList();
   }
 
   /**
@@ -540,7 +426,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
    * @param ignoreMessageIfNullWebView 视图从未打开时直接丢弃（用于清空界面等无需补发的消息）
    */
   public sendMessageToWebview(
-    webviewMessage: WebviewMessageOptions,
+    webviewMessage: WebviewMessage,
     ignoreMessageIfNullWebView?: boolean,
   ): void {
     if (this.webView && this.webviewReady) {
@@ -550,41 +436,20 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private getWebviewHtml(webview?: vscode.Webview): string {
-    const reg = /\{{([\w.]+)}}/g;
-    const webviewHtmlPath = path.join(this.context.extensionPath, 'media', 'web-view.html');
-    const webViewScriptPatch = path.join(this.context.extensionPath, 'media', 'web-view.js');
-    let html = fs.readFileSync(webviewHtmlPath, 'utf-8');
-    let script = fs.readFileSync(webViewScriptPatch, 'utf-8');
-    const nonce = this.getRandomId();
-    const cspSource = webview?.cspSource ?? '';
-
-    const documentPath = path.dirname(webviewHtmlPath);
-    html = html.replace(/(<link.+?href="|<script.+?src="|<img.+?src=")(.+?)"/g, (_m, $1, $2) => {
-      return `${$1}${webview?.asWebviewUri(vscode.Uri.file(path.resolve(documentPath, $2)))}"`;
-    });
-    html = html.replace(reg, (_match, matchedValue) => {
-      return i18n.t(matchedValue);
-    });
-    script = script.replace(reg, (_match, matchedValue) => {
-      return i18n.t(matchedValue);
-    });
-    // 内容安全策略与设置页共用（见 webview-security.ts）
-    html = html.replace('__CSP__', buildCsp(cspSource, nonce));
-    // 使用函数形式替换，避免脚本中的 `$&`、`$'` 等被当作替换模式
-    html = html.replace(
-      /<script nonce="nonce">(.*)<\/script>/,
-      () => `<script nonce="${nonce}">${script}</script>`,
+  private getWebviewHtml(webview: vscode.Webview): string {
+    const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
+    const html = fs.readFileSync(
+      path.join(this.context.extensionPath, 'media', 'web-view.html'),
+      'utf8',
     );
-    return html;
-  }
-
-  private getRandomId(): string {
-    let text = '';
-    const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    for (let i = 0; i < 32; i++) {
-      text += possible.charAt(Math.floor(Math.random() * possible.length));
-    }
-    return text;
+    const nonce = getNonce();
+    return html
+      .replace('__CSP__', buildCsp(webview.cspSource, nonce))
+      .replace('__NONCE__', nonce)
+      .replace(
+        /(href|src)="\.\/([^"]+)"/g,
+        (_, attr, file) => `${attr}="${webview.asWebviewUri(vscode.Uri.joinPath(media, file))}"`,
+      )
+      .replace(/\{\{([\w.]+)\}\}/g, (_, key) => i18n.t(key));
   }
 }

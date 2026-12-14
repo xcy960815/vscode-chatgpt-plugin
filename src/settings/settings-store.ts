@@ -55,11 +55,7 @@ export class SettingsStore {
         return result.value as T;
       }
     }
-    return this.getDefault(key) as T;
-  }
-
-  public getDefault(key: string): SettingValue {
-    return resolveDefault(this.requireDef(key), this.t);
+    return resolveDefault(def, this.t) as T;
   }
 
   public getAll(): Record<string, SettingValue> {
@@ -67,7 +63,7 @@ export class SettingsStore {
   }
 
   public getDefaults(): Record<string, SettingValue> {
-    return Object.fromEntries(SETTINGS.map((def) => [def.key, this.getDefault(def.key)]));
+    return Object.fromEntries(SETTINGS.map((def) => [def.key, resolveDefault(def, this.t)]));
   }
 
   public isModified(key: string): boolean {
@@ -78,26 +74,29 @@ export class SettingsStore {
   public async set(key: string, value: unknown): Promise<ValidationResult> {
     const def = this.requireDef(key);
     const result = validateSetting(def, value, this.dynamicOptions);
-    if (!result.ok) {
-      return result;
+    if (result.ok) {
+      await this.write(def, result.value);
     }
-    const overrides = { ...this.read(def) };
-    if (result.value === this.getDefault(key)) {
-      delete overrides[key];
-    } else {
-      overrides[key] = result.value;
-    }
-    await this.state.update(this.bucketOf(def), overrides);
-    this.emit(key);
     return result;
   }
 
-  public async reset(key: string): Promise<void> {
-    const def = this.requireDef(key);
+  public reset(key: string): Promise<void> {
+    return this.write(this.requireDef(key));
+  }
+
+  private async write(def: SettingDef, value?: SettingValue): Promise<void> {
+    const { key } = def;
     const overrides = { ...this.read(def) };
-    delete overrides[key];
+    if (value === undefined || value === resolveDefault(def, this.t)) {
+      delete overrides[key];
+    } else {
+      overrides[key] = value;
+    }
     await this.state.update(this.bucketOf(def), overrides);
-    this.emit(key);
+    const change = { key, value: this.get(key) };
+    for (const listener of [...this.listeners]) {
+      listener(change);
+    }
   }
 
   /**
@@ -118,7 +117,7 @@ export class SettingsStore {
         continue;
       }
       const result = validateSetting(def, raw, this.dynamicOptions);
-      if (!result.ok || result.value === this.getDefault(key)) {
+      if (!result.ok || result.value === resolveDefault(def, this.t)) {
         continue;
       }
       overrides[key] = result.value;
@@ -134,13 +133,6 @@ export class SettingsStore {
   public onDidChange(listener: (change: SettingChange) => void): { dispose(): void } {
     this.listeners.add(listener);
     return { dispose: () => this.listeners.delete(listener) };
-  }
-
-  private emit(key: string): void {
-    const change = { key, value: this.get(key) };
-    for (const listener of [...this.listeners]) {
-      listener(change);
-    }
   }
 
   private bucketOf(def: SettingDef): string {

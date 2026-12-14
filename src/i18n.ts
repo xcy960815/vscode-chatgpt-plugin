@@ -2,31 +2,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-export class I18n {
-  private static _instance: I18n;
+class I18n {
   private _languageDict: Record<string, string> = {};
 
-  private constructor() {}
-
-  public static getInstance(): I18n {
-    if (!I18n._instance) {
-      I18n._instance = new I18n();
-    }
-    return I18n._instance;
-  }
-
   public init(context: vscode.ExtensionContext): void {
-    const language = vscode.env.language;
-    let languageFilePath: string;
-
-    if (language === 'zh-cn') {
-      languageFilePath = path.join(context.extensionPath, './', 'package.nls.zh-cn.json');
-      if (!fs.existsSync(languageFilePath)) {
-        languageFilePath = path.join(context.extensionPath, './', 'package.nls.json');
-      }
-    } else {
-      languageFilePath = path.join(context.extensionPath, './', 'package.nls.json');
-    }
+    const zh = path.join(context.extensionPath, 'package.nls.zh-cn.json');
+    const languageFilePath =
+      vscode.env.language === 'zh-cn' && fs.existsSync(zh)
+        ? zh
+        : path.join(context.extensionPath, 'package.nls.json');
 
     try {
       const json = fs.readFileSync(languageFilePath, 'utf-8');
@@ -46,4 +30,4 @@ export class I18n {
   }
 }
 
-export const i18n = I18n.getInstance();
+export const i18n = new I18n();

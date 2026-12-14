@@ -20,9 +20,9 @@ const def = (key: string): SettingDef => {
 
 suite('settings schema: 定义与布局', () => {
   test('每个设置项在页面布局中恰好出现一次，布局里没有未定义的项', () => {
-    const inLayout = LAYOUT.flatMap((c) => c.groups.flatMap((g) => g.items)).filter(
-      (item): item is string => typeof item === 'string',
-    );
+    const inLayout = buildSettingsView((key) => key)
+      .flatMap((category) => category.groups.flatMap((group) => group.items))
+      .flatMap((item) => (item.kind === 'setting' ? [item.key] : []));
     assert.deepStrictEqual([...inLayout].sort(), SETTINGS.map((d) => d.key).sort());
   });
 

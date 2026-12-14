@@ -1,6 +1,5 @@
 window.onload = function () {
   const vscode = acquireVsCodeApi();
-  let chatgpt = {};
 
   // marked 5+ 移除了内置的 highlight 选项，代码高亮改由 marked-highlight 插件完成
   marked.use(
@@ -40,57 +39,6 @@ window.onload = function () {
   // 附加文件状态
   let attachedFile = null; // { filename, language, content }
 
-  // 接收来自 vscode 的消息
-  window.addEventListener('message', (event) => {
-    const messageOption = event.data;
-    switch (messageOption.type) {
-      case 'show-in-progress':
-        handleShowInProgress(messageOption);
-        break;
-      case 'add-question':
-        handleAddQuestion(messageOption);
-        break;
-      case 'add-answer':
-        handleAddAnswer(messageOption);
-        break;
-      case 'add-error':
-        handleAddError(messageOption);
-        break;
-      case 'clear-conversation':
-        handleClearConversation();
-        break;
-      case 'export-conversation':
-        handleExportConversation();
-        break;
-      case 'load-history':
-        handleLoadHistory(messageOption);
-        break;
-      case 'load-conversation':
-        handleLoadConversation(messageOption);
-        break;
-      case 'set-chatgpt-config':
-        chatgpt = messageOption.value;
-        if (chatgpt.model) {
-          dom.modelName.textContent = chatgpt.model;
-        }
-        if (chatgpt.contextWindow) {
-          maxContextTokens = chatgpt.contextWindow;
-          updateTokenBar();
-        }
-        break;
-      case 'current-file-data':
-        handleCurrentFileData(messageOption);
-        break;
-      case 'selection-data':
-        handleSelectionData(messageOption);
-        break;
-    }
-  });
-
-  const postMessageToVscode = (messageOption) => {
-    vscode.postMessage(messageOption);
-  };
-
   // HTML 转义
   const escapeHtml = (unsafe) => {
     if (!unsafe) return '';
@@ -112,51 +60,31 @@ window.onload = function () {
   // 发送问题
   const handleSendQuestion = () => {
     const text = dom.questionInput.value.trim();
-    if (text.length > 0) {
-      dom.historyPanel.classList.add('hidden');
-      currentHistoryId = '';
-
-      const message = {
-        type: 'add-question',
-        value: text,
-      };
-
-      // 如果有附加文件，将内容作为独立字段发送（用户气泡只显示原始问题）
-      if (attachedFile) {
-        message.attachedContent = attachedFile.content;
-        message.attachedLanguage = attachedFile.language;
-      }
-
-      postMessageToVscode(message);
-      dom.questionInput.value = '';
-      dom.questionInput.parentNode.dataset.replicatedValue = '';
-      // 发送后清除附加文件
-      removeAttachedFile();
+    if (!text) return;
+    dom.historyPanel.classList.add('hidden');
+    currentHistoryId = '';
+    const message = { type: 'add-question', value: text };
+    if (attachedFile) {
+      message.attachedContent = attachedFile.content;
+      message.attachedLanguage = attachedFile.language;
     }
+    vscode.postMessage(message);
+    dom.questionInput.value = '';
+    resizeInput();
+    removeAttachedFile();
   };
 
   // UI 状态切换：生成中
-  const handleShowInProgress = (messageOption) => {
-    if (messageOption.showStopButton) {
-      dom.stopGeneratingButton.classList.remove('hidden');
-    } else {
-      dom.stopGeneratingButton.classList.add('hidden');
-    }
-
-    if (messageOption.inProgress) {
-      dom.inProgress.classList.remove('hidden');
-      dom.questionInput.setAttribute('disabled', 'true');
-      dom.questionInputButtons.classList.add('hidden');
-    } else {
-      dom.inProgress.classList.add('hidden');
-      dom.questionInput.removeAttribute('disabled');
-      dom.questionInputButtons.classList.remove('hidden');
-      dom.questionInput.focus();
-    }
+  const handleShowInProgress = ({ inProgress }) => {
+    dom.stopGeneratingButton.classList.toggle('hidden', !inProgress);
+    dom.inProgress.classList.toggle('hidden', !inProgress);
+    dom.questionInputButtons.classList.toggle('hidden', inProgress);
+    dom.questionInput.disabled = inProgress;
+    if (!inProgress) dom.questionInput.focus();
   };
 
   // 添加用户提问
-  const handleAddQuestion = (messageOption) => {
+  const handleAddQuestion = ({ value, autoScroll }, editable = true) => {
     dom.answerList.classList.remove('hidden');
     dom.introduction?.classList?.add('hidden');
 
@@ -167,7 +95,7 @@ window.onload = function () {
         ${getTemplate('tpl-user-icon')}
         You
       </div>
-      <no-export class="edit-actions">
+      ${editable ? `<no-export class="edit-actions">
         <button data-action="edit-question" class="edit-btn" title="Edit">
           ${getTemplate('tpl-edit-icon')}
         </button>
@@ -179,54 +107,38 @@ window.onload = function () {
             Cancel
           </button>
         </div>
-      </no-export>
-      <div class="msg-content question-content">${escapeHtml(messageOption.value)}</div>
+      </no-export>` : ''}
+      <div class="msg-content question-content">${escapeHtml(value)}</div>
     `;
 
     dom.answerList.appendChild(msgContainer);
-    scrollToBottom(messageOption.autoScroll);
+    scrollToBottom(autoScroll);
   };
 
-  // 添加 AI 回答
-  const handleAddAnswer = (messageOption) => {
-    let existingMessageElement = messageOption.id ? document.getElementById(messageOption.id) : null;
-    
-    // 自动补全代码块闭合标签，防止解析错误
-    const updatedValue = messageOption.value.split('```').length % 2 === 1
-        ? messageOption.value
-        : messageOption.value + '\n\n```\n\n';
-
-    const markedResponse = renderMarkdown(updatedValue);
-
-    if (existingMessageElement) {
-      existingMessageElement.innerHTML = markedResponse;
-    } else {
-      const msgContainer = document.createElement('div');
-      msgContainer.className = 'msg-container msg-ai answer-element';
-      msgContainer.innerHTML = `
+  const handleAddAnswer = ({ id, value, done, autoScroll }) => {
+    let content = id && document.getElementById(id);
+    if (!content) {
+      const message = document.createElement('div');
+      message.className = 'msg-container msg-ai answer-element';
+      message.innerHTML = `
         <div class="msg-header">
           ${getTemplate('tpl-ai-icon')}
           ChatGPT
         </div>
-        <div class="msg-content result-streaming" id="${messageOption.id || ''}">${markedResponse}</div>
+        <div class="msg-content"></div>
       `;
-      dom.answerList.appendChild(msgContainer);
+      content = message.querySelector('.msg-content');
+      if (id) content.id = id;
+      dom.answerList.appendChild(message);
     }
 
-    if (messageOption.done) {
-      const currentAnswer = dom.answerList.lastElementChild;
-      if (currentAnswer) {
-        const streamingContent = currentAnswer.querySelector('.result-streaming');
-        if (streamingContent) {
-          streamingContent.classList.remove('result-streaming');
-        }
-        processCodeBlocks(currentAnswer);
-      }
-    }
-
-    if (messageOption.done || markedResponse.endsWith('\n')) {
-      scrollToBottom(messageOption.autoScroll);
-    }
+    // 历史消息保持原文，流式回答在显示时临时闭合代码块。
+    const needsFence = id && value.split('```').length % 2 === 0;
+    const html = renderMarkdown(needsFence ? value + '\n\n```\n\n' : value);
+    content.classList.toggle('result-streaming', !done);
+    content.innerHTML = html;
+    if (done) processCodeBlocks(content);
+    if (done || html.endsWith('\n')) scrollToBottom(autoScroll);
   };
 
   // 添加错误消息
@@ -252,8 +164,7 @@ window.onload = function () {
 
   // 处理代码块，添加操作按钮
   const processCodeBlocks = (container) => {
-    const preElements = container.querySelectorAll('pre');
-    preElements.forEach((pre) => {
+    container.querySelectorAll('pre').forEach((pre) => {
       // 避免重复添加
       if (pre.parentNode.classList.contains('code-wrapper')) return;
 
@@ -264,7 +175,7 @@ window.onload = function () {
       const wrapper = document.createElement('div');
       wrapper.className = 'code-wrapper';
       pre.parentNode.insertBefore(wrapper, pre);
-      
+
       const header = document.createElement('no-export');
       header.className = 'code-header';
       header.innerHTML = `
@@ -276,7 +187,7 @@ window.onload = function () {
           <button data-action="apply-code" title="Compare with current file">${getTemplate('tpl-apply-icon')} Apply</button>
         </div>
       `;
-      
+
       wrapper.appendChild(header);
       wrapper.appendChild(pre);
     });
@@ -297,14 +208,14 @@ window.onload = function () {
     dom.introduction?.classList?.remove('hidden');
     dom.historyPanel.classList.add('hidden');
     currentHistoryId = '';
-    postMessageToVscode({ type: 'clear-conversation' });
+    vscode.postMessage({ type: 'clear-conversation' });
   };
 
   const handleExportConversation = () => {
     const turndownService = new TurndownService({ codeBlockStyle: 'fenced' });
     turndownService.remove('no-export');
     const markdownContent = turndownService.turndown(dom.answerList);
-    postMessageToVscode({
+    vscode.postMessage({
       type: 'open-newtab',
       value: markdownContent,
       language: 'markdown',
@@ -352,63 +263,25 @@ window.onload = function () {
     // 渲染历史消息
     messages.forEach(msg => {
       if (msg.role === 'user') {
-        const msgContainer = document.createElement('div');
-        msgContainer.className = 'msg-container msg-user question-element';
-        msgContainer.innerHTML = `
-          <div class="msg-header">
-            ${getTemplate('tpl-user-icon')}
-            You
-          </div>
-          <div class="msg-content question-content">${escapeHtml(msg.content)}</div>
-        `;
-        dom.answerList.appendChild(msgContainer);
+        handleAddQuestion({ value: msg.content }, false);
       } else if (msg.role === 'assistant') {
-        const msgContainer = document.createElement('div');
-        msgContainer.className = 'msg-container msg-ai answer-element';
-        const markedResponse = renderMarkdown(msg.content);
-        msgContainer.innerHTML = `
-          <div class="msg-header">
-            ${getTemplate('tpl-ai-icon')}
-            ChatGPT
-          </div>
-          <div class="msg-content">${markedResponse}</div>
-        `;
-        dom.answerList.appendChild(msgContainer);
-        processCodeBlocks(msgContainer);
+        handleAddAnswer({ value: msg.content, done: true });
       }
     });
   };
 
   const toggleHistoryPanel = () => {
-    const isVisible = !dom.historyPanel.classList.contains('hidden');
-    if (isVisible) {
-      dom.historyPanel.classList.add('hidden');
-    } else {
-      dom.historyPanel.classList.remove('hidden');
-      // 请求最新的历史列表
-      postMessageToVscode({ type: 'load-history' });
+    if (!dom.historyPanel.classList.toggle('hidden')) {
+      vscode.postMessage({ type: 'load-history' });
     }
   };
 
   // --- 附加文件处理 ---
-  const handleCurrentFileData = (messageOption) => {
-    const { filename, language, content, truncated } = messageOption;
-    if (!filename) {
-      return;
-    }
+  const handleAttachment = ({ type, filename, language, content, truncated }) => {
+    if (!filename) return;
+    const isSelection = type === 'selection-data';
     attachedFile = { filename, language, content };
-    showAttachedChip(filename, language, truncated, false);
-  };
-
-  const handleSelectionData = (messageOption) => {
-    const { filename, language, content, isSelection } = messageOption;
-    attachedFile = { filename, language, content };
-    showAttachedChip(filename, language, false, isSelection);
-    dom.questionInput.focus();
-  };
-
-  const showAttachedChip = (filename, language, truncated, isSelection) => {
-    dom.attachedFiles.innerHTML = '';
+    if (isSelection) dom.questionInput.focus();
     dom.attachedFiles.classList.remove('hidden');
 
     const chip = document.createElement('span');
@@ -427,7 +300,7 @@ window.onload = function () {
       ${truncBadge}
       <button data-action="remove-attached-file" class="file-chip-remove" title="Remove">&times;</button>
     `;
-    dom.attachedFiles.appendChild(chip);
+    dom.attachedFiles.replaceChildren(chip);
   };
 
   const removeAttachedFile = () => {
@@ -457,86 +330,84 @@ window.onload = function () {
 
     // 进度条始终反映总 context 占用
     dom.tokenBar.style.width = pct > 0 ? `${Math.max(pct, 0.5)}%` : '0%';
-    dom.tokenBar.classList.remove('token-bar-warning');
-    if (pct >= 80) {
-      dom.tokenBar.classList.add('token-bar-warning');
-    }
+    dom.tokenBar.classList.toggle('token-bar-warning', pct >= 80);
 
     // 标签只在用户有实际输入或附加文件时显示
     if (userChars > 0) {
       dom.tokenBarLabel.textContent = `~${estimatedTokens.toLocaleString()} tokens`;
-      dom.tokenBarLabel.classList.remove('hidden');
-    } else {
-      dom.tokenBarLabel.classList.add('hidden');
     }
+    dom.tokenBarLabel.classList.toggle('hidden', !userChars);
   };
 
-  // --- 事件分发处理 ---
-  const ACTION_HANDLERS = {
-    'send-question': () => handleSendQuestion(),
-    'attach-current-file': () => {
-      postMessageToVscode({ type: 'get-current-file' });
+  const setEditing = (target, editing) => {
+    const container = target.closest('.question-element');
+    const content = container.querySelector('.question-content');
+    const actions = container.querySelector('.send-cancel-container');
+    content.setAttribute('contenteditable', String(editing));
+    container.querySelector('[data-action="edit-question"]').classList.toggle('hidden', editing);
+    actions.classList.toggle('hidden', !editing);
+    actions.classList.toggle('flex', editing);
+    if (editing) content.focus();
+    return content;
+  };
+
+  const codeText = (target) => target.closest('.code-wrapper').querySelector('pre code').textContent;
+  const sendCode = (type) => (target) => vscode.postMessage({ type, value: codeText(target) });
+
+  // 扩展发来的消息和界面操作共用同一组处理函数。
+  const messages = {
+    'show-in-progress': handleShowInProgress,
+    'add-question': handleAddQuestion,
+    'add-answer': handleAddAnswer,
+    'add-error': handleAddError,
+    'clear-conversation': handleClearConversation,
+    'export-conversation': handleExportConversation,
+    'load-history': handleLoadHistory,
+    'load-conversation': handleLoadConversation,
+    'current-file-data': handleAttachment,
+    'selection-data': handleAttachment,
+    'set-chatgpt-config': ({ value }) => {
+      if (value.model) dom.modelName.textContent = value.model;
+      if (value.contextWindow) {
+        maxContextTokens = value.contextWindow;
+        updateTokenBar();
+      }
     },
+  };
+  window.addEventListener('message', ({ data }) => {
+    if (Object.hasOwn(messages, data.type)) messages[data.type](data);
+  });
+
+  const ACTION_HANDLERS = {
+    'send-question': handleSendQuestion,
+    'attach-current-file': () => vscode.postMessage({ type: 'get-current-file' }),
     'remove-attached-file': () => {
       removeAttachedFile();
       updateTokenBar();
     },
-    'toggle-more': () => {
-      dom.chatButtonWrapper?.classList.toggle('hidden');
-    },
-    'clear-conversation': () => handleClearConversation(),
-    'export-conversation': () => handleExportConversation(),
-    'stop-generating': () => postMessageToVscode({ type: 'stop-generating' }),
-    'toggle-history': () => toggleHistoryPanel(),
+    'toggle-more': () => dom.chatButtonWrapper?.classList.toggle('hidden'),
+    'clear-conversation': handleClearConversation,
+    'export-conversation': handleExportConversation,
+    'stop-generating': () => vscode.postMessage({ type: 'stop-generating' }),
+    'toggle-history': toggleHistoryPanel,
     'delete-history': (target) => {
       const id = target.getAttribute('data-id');
       if (id) {
-        postMessageToVscode({ type: 'delete-conversation', value: id });
+        vscode.postMessage({ type: 'delete-conversation', value: id });
       }
     },
-    
+
     // 消息内操作
-    'edit-question': (target) => {
-      const container = target.closest('.question-element');
-      const content = container.querySelector('.question-content');
-      const editBtn = container.querySelector('[data-action="edit-question"]');
-      const actionGroup = container.querySelector('.send-cancel-container');
-      
-      content.setAttribute('contenteditable', 'true');
-      content.focus();
-      editBtn.classList.add('hidden');
-      actionGroup.classList.remove('hidden');
-      actionGroup.classList.add('flex');
-    },
+    'edit-question': (target) => setEditing(target, true),
+    'cancel-edit': (target) => setEditing(target, false),
     'send-edited': (target) => {
-      const container = target.closest('.question-element');
-      const content = container.querySelector('.question-content');
-      const text = content.textContent.trim();
-      
-      if (text.length > 0) {
-        postMessageToVscode({ type: 'add-question', value: text });
-      }
-      
-      // 恢复状态
-      content.setAttribute('contenteditable', 'false');
-      container.querySelector('[data-action="edit-question"]').classList.remove('hidden');
-      container.querySelector('.send-cancel-container').classList.add('hidden');
-      container.querySelector('.send-cancel-container').classList.remove('flex');
+      const text = setEditing(target, false).textContent.trim();
+      if (text) vscode.postMessage({ type: 'add-question', value: text });
     },
-    'cancel-edit': (target) => {
-      const container = target.closest('.question-element');
-      const content = container.querySelector('.question-content');
-      
-      content.setAttribute('contenteditable', 'false');
-      container.querySelector('[data-action="edit-question"]').classList.remove('hidden');
-      container.querySelector('.send-cancel-container').classList.add('hidden');
-      container.querySelector('.send-cancel-container').classList.remove('flex');
-    },
-    
+
     // 代码块操作
     'copy-code': (target) => {
-      const codeBlock = target.closest('.code-wrapper').querySelector('pre code');
-      navigator.clipboard.writeText(codeBlock.textContent).then(() => {
+      navigator.clipboard.writeText(codeText(target)).then(() => {
         const originalHtml = target.innerHTML;
         target.innerHTML = `${getTemplate('tpl-copied-icon')} Copied`;
         setTimeout(() => {
@@ -544,18 +415,9 @@ window.onload = function () {
         }, 1500);
       });
     },
-    'insert-code': (target) => {
-      const codeBlock = target.closest('.code-wrapper').querySelector('pre code');
-      postMessageToVscode({ type: 'insert-code', value: codeBlock.textContent });
-    },
-    'new-tab-code': (target) => {
-      const codeBlock = target.closest('.code-wrapper').querySelector('pre code');
-      postMessageToVscode({ type: 'open-newtab', value: codeBlock.textContent });
-    },
-    'apply-code': (target) => {
-      const codeBlock = target.closest('.code-wrapper').querySelector('pre code');
-      postMessageToVscode({ type: 'apply-code', value: codeBlock.textContent });
-    }
+    'insert-code': sendCode('insert-code'),
+    'new-tab-code': sendCode('open-newtab'),
+    'apply-code': sendCode('apply-code'),
   };
 
   // 全局点击事件委托
@@ -568,8 +430,8 @@ window.onload = function () {
     const actionElement = e.target.closest('[data-action]');
     if (actionElement) {
       e.preventDefault();
-      const action = actionElement.getAttribute('data-action');
-      if (ACTION_HANDLERS[action]) {
+      const { action } = actionElement.dataset;
+      if (Object.hasOwn(ACTION_HANDLERS, action)) {
         ACTION_HANDLERS[action](actionElement);
       }
     }
@@ -579,7 +441,7 @@ window.onload = function () {
     if (historyItem && !e.target.closest('[data-action="delete-history"]')) {
       const id = historyItem.getAttribute('data-conversation-id');
       if (id) {
-        postMessageToVscode({ type: 'load-conversation', value: id });
+        vscode.postMessage({ type: 'load-conversation', value: id });
       }
     }
 
@@ -597,11 +459,14 @@ window.onload = function () {
     }
   });
 
-  // Token 进度条实时更新
-  dom.questionInput.addEventListener('input', () => {
-    updateTokenBar();
-  });
+  // 同步输入框高度和 Token 进度条
+  const resizeInput = () => {
+    dom.questionInput.parentNode.dataset.replicatedValue = dom.questionInput.value;
+  };
+  dom.questionInput.addEventListener('input', resizeInput);
+  dom.questionInput.addEventListener('blur', resizeInput);
+  dom.questionInput.addEventListener('input', updateTokenBar);
 
   // 通知扩展端：消息监听已注册。扩展端在此之前发送的消息会排队，收到后按顺序补发
-  postMessageToVscode({ type: 'webview-ready' });
+  vscode.postMessage({ type: 'webview-ready' });
 };
