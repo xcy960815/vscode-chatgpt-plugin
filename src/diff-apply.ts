@@ -126,9 +126,10 @@ export class DiffApplyManager implements vscode.Disposable {
         document.positionAt(start + text.length),
       );
       await vscode.window.showTextDocument(document, { preview: false, selection: changed });
-    } catch (error: any) {
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : '';
       vscode.window.showErrorMessage(
-        `${i18n.t('chatgpt.pageMessage.applyDiff.failed')} ${error?.message ?? ''}`.trim(),
+        `${i18n.t('chatgpt.pageMessage.applyDiff.failed')} ${detail}`.trim(),
       );
     }
   }

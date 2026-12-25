@@ -126,9 +126,10 @@ export class ModelCatalog implements vscode.Disposable {
         [key]: { fetchedAt: Date.now(), models },
       });
       this.errors.delete(key);
-    } catch (error: any) {
+    } catch (error) {
       // 失败时保留上一次的结果，只记录错误
-      this.errors.set(key, String(error?.message || error).slice(0, 300));
+      const message = error instanceof Error && error.message ? error.message : String(error);
+      this.errors.set(key, message.slice(0, 300));
     }
   }
 

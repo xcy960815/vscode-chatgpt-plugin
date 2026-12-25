@@ -226,7 +226,7 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
 
   public async showWebview(): Promise<void> {
     if (this.webView) {
-      this.webView.show?.(true);
+      this.webView.show(true);
       return;
     }
     // 首次打开：聚焦视图会触发 resolveWebviewView；前端就绪前发出的消息进入队列，就绪后按顺序补发
@@ -306,12 +306,20 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
           )
           .then(() => vscode.commands.executeCommand('vscode-chatgpt-plugin.view.focus'));
       }
-    } catch (error: any) {
+    } catch (error) {
       if (!signal.aborted) {
-        const status = error?.status || error?.statusCode || 'Error';
+        const detail = typeof error === 'object' && error !== null ? error : undefined;
+        const status =
+          (detail && 'status' in detail && detail.status) ||
+          (detail && 'statusCode' in detail && detail.statusCode) ||
+          'Error';
+        const message =
+          detail && 'message' in detail && typeof detail.message === 'string' && detail.message
+            ? detail.message
+            : String(error);
         this.sendMessageToWebview({
           type: 'add-error',
-          value: `[${status}] ${error?.message || String(error)}`,
+          value: `[${status}] ${message}`,
           autoScroll: configManager.autoScroll,
         });
       }
@@ -401,9 +409,6 @@ export default class ChatgptViewProvider implements vscode.WebviewViewProvider {
 
   /** 保存当前对话到历史 */
   private async saveCurrentConversation(): Promise<void> {
-    if (!this.currentConversationId) {
-      return;
-    }
     const messages = this.openaiService.getConversationMessages();
     if (messages.length === 0) {
       return;

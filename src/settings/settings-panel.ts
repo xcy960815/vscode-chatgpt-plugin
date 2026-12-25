@@ -196,9 +196,9 @@ export class SettingsPanel implements vscode.Disposable {
     try {
       await configManager.setApiKey(value);
       this.post({ type: 'apikey-result', error: '' });
-    } catch (error: any) {
+    } catch (error) {
       // 系统钥匙串不可用等情况
-      const message = String(error?.message || error);
+      const message = error instanceof Error && error.message ? error.message : String(error);
       this.post({
         type: 'apikey-result',
         error: i18n.t('chatgpt.settings.apiKey.saveFailed').replace('{error}', message),
